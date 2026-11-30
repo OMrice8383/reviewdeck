@@ -1,0 +1,24 @@
+# Example systemd service for Linux
+# Copy to /etc/systemd/system/reviewdeck.service and adjust User / WorkingDirectory.
+
+[Unit]
+Description=ReviewDeck Visual Review Server
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=<your-user>
+WorkingDirectory=/path/to/reviewdeck
+Environment=NODE_ENV=production
+Environment=REVIEWDECK_HOST=127.0.0.1
+Environment=REVIEWDECK_PORT=4321
+Environment=REVIEWDECK_DATA_DIR=/path/to/reviewdeck/data
+# Optional: protect write/export APIs with a shared token
+# Environment=REVIEWDECK_TOKEN=replace-with-random-secret
+ExecStart=/usr/bin/env node dist/cli/index.js serve
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

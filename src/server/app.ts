@@ -1,0 +1,359 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { Hono } from 'hono';
+import { openDatabase } from './db.js';
+import { createMediaStore, MediaValidationError } from './mediaStore.js';
+import { CardValidationError, createCardService } from './cardService.js';
+import { createReviewService, ReviewError } from './reviewService.js';
+import { BatchError, createBatchService } from './batchService.js';
+import { DEFAULT_REASON_CODES, type CreateCardInput, type ReviewInput } from '../shared/types.js';
+
+export interface CreateAppOptions {
+  dataDir: string;
+  token?: string;
+  webDistDir?: string;
+  staleMinutes?: number;
+  pruneDays?: number;
+  maxImageBytes?: number;
+  maxVideoBytes?: number;
+}
+
+const STATIC_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+};
+
+function parseRangeHeader(
+  header: string,
+  totalSize: number,
+): { start: number; end: number } | 'invalid' {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return 'invalid';
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return 'invalid';
+
+  let start: number;
+  let end: number;
+  if (!rawStart) {
+    const suffix = Number(rawEnd);
+    if (!Number.isFinite(suffix) || suffix <= 0) return 'invalid';
+    start = Math.max(0, totalSize - suffix);
+    end = totalSize - 1;
+  } else {
+    start = Number(rawStart);
+    end = rawEnd ? Number(rawEnd) : totalSize - 1;
+  }
+
+  if (
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    start >= totalSize ||
+    end < start
+  ) {
+    return 'invalid';
+  }
+  return { start, end: Math.min(end, totalSize - 1) };
+}
+
+function parseOptionalInt(raw: string | undefined): number | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.trunc(n) : undefined;
+}
+
+export function createApp(opts: CreateAppOptions) {
+  const db = openDatabase(opts.dataDir);
+  const mediaStore = createMediaStore(opts.dataDir, db, {
+    maxImageBytes: opts.maxImageBytes,
+    maxVideoBytes: opts.maxVideoBytes,
+  });
+  const cardService = createCardService(db, mediaStore);
+  const reviewService = createReviewService(db, mediaStore);
+  const batchService = createBatchService(db);
+
+  // Startup disposable-storage housekeeping
+  mediaStore.sweepOrphans();
+  batchService.pruneOldRecords(opts.pruneDays ?? 7);
+
+  const app = new Hono();
+  const token = opts.token?.trim() || undefined;
+
+  app.onError((err, c) => {
+    if (
+      err instanceof MediaValidationError ||
+      err instanceof CardValidationError ||
+      err instanceof ReviewError ||
+      err instanceof BatchError
+    ) {
+      return c.json({ error: err.message }, err.statusCode);
+    }
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500);
+  });
+
+  // Optional Bearer auth for /api/v1/* (excluding /api/v1/health)
+  app.use('/api/v1/*', async (c, next) => {
+    if (!token || c.req.path === '/api/v1/health') {
+      return next();
+    }
+    const auth = c.req.header('authorization') ?? '';
+    if (auth !== `Bearer ${token}`) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    return next();
+  });
+
+  app.get('/api/v1/health', (c) =>
+    c.json({
+      ok: true,
+      version: '0.1.0',
+      host: os.hostname(),
+      auth_required: Boolean(token),
+      reason_codes: DEFAULT_REASON_CODES,
+    }),
+  );
+
+  app.post('/api/v1/media', async (c) => {
+    const form = await c.req.formData();
+    const file = form.get('file');
+    if (!(file instanceof Blob)) {
+      return c.json({ error: 'Missing multipart field "file"' }, 400);
+    }
+    const buf = Buffer.from(await file.arrayBuffer());
+    const mime = file.type || 'application/octet-stream';
+    const saved = mediaStore.save(buf, mime);
+    return c.json(saved, 201);
+  });
+
+  app.post('/api/v1/cards', async (c) => {
+    const body = (await c.req.json()) as
+      | CreateCardInput
+      | CreateCardInput[]
+      | { cards: CreateCardInput[]; force?: boolean };
+    const force =
+      c.req.query('force') === 'true' ||
+      (!Array.isArray(body) && 'force' in body && Boolean(body.force));
+    const list = Array.isArray(body)
+      ? body
+      : 'cards' in body && Array.isArray(body.cards)
+        ? body.cards
+        : [body as CreateCardInput];
+
+    const result = cardService.createCards(list, { force });
+    return c.json(result, 201);
+  });
+
+  app.get('/api/v1/cards', (c) => {
+    const cards = cardService.listCards({
+      project: c.req.query('project') || undefined,
+      scope_key: c.req.query('scope_key') || undefined,
+      status: (c.req.query('status') as never) || undefined,
+      pr: parseOptionalInt(c.req.query('pr')),
+      assignee: c.req.query('assignee') || undefined,
+    });
+    return c.json({ cards });
+  });
+
+  app.get('/api/v1/cards/:id', (c) => {
+    const card = cardService.getCard(c.req.param('id'));
+    if (!card) return c.json({ error: 'Card not found' }, 404);
+    return c.json({ card });
+  });
+
+  app.get('/api/v1/scopes', (c) => c.json({ scopes: cardService.listScopes() }));
+
+  app.post('/api/v1/cards/:id/review', async (c) => {
+    const body = (await c.req.json()) as ReviewInput;
+    const review = reviewService.stageReview(c.req.param('id'), body);
+    return c.json({ review });
+  });
+
+  app.post('/api/v1/cards/:id/defer', (c) => {
+    const res = reviewService.deferCard(c.req.param('id'));
+    return c.json(res);
+  });
+
+  app.delete('/api/v1/cards/:id/review', (c) => {
+    const res = reviewService.undoReview(c.req.param('id'));
+    return c.json(res);
+  });
+
+  app.post('/api/v1/batches/publish', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      project?: string;
+      scope_key?: string;
+    };
+    const res = reviewService.publishScope(body);
+    return c.json(res);
+  });
+
+  app.get('/api/v1/batches/ready', (c) => {
+    const batches = batchService.listReady({
+      project: c.req.query('project') || undefined,
+      scope_key: c.req.query('scope_key') || undefined,
+      pr: parseOptionalInt(c.req.query('pr')),
+      assignee: c.req.query('assignee') ?? undefined,
+      only_rejected: c.req.query('only_rejected') === 'true',
+    });
+    return c.json({ count: batches.length, batches });
+  });
+
+  app.post('/api/v1/batches/claim', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      project?: string;
+      scope_key?: string;
+      pr?: number;
+      assignee?: string;
+      only_rejected?: boolean;
+      all?: boolean;
+      claimed_by?: string;
+    };
+    const claimed = batchService.claimBatches(body);
+    if (!claimed) return c.json({ error: 'No ready batches matching filter' }, 404);
+    return c.json(claimed);
+  });
+
+  app.get('/api/v1/batches', (c) => {
+    const batches = batchService.exportBatches({
+      project: c.req.query('project') || undefined,
+      scope_key: c.req.query('scope_key') || undefined,
+      pr: parseOptionalInt(c.req.query('pr')),
+      assignee: c.req.query('assignee') ?? undefined,
+      batch_id: c.req.query('batch_id') || undefined,
+      only_rejected: c.req.query('only_rejected') === 'true',
+      include_staged: c.req.query('include_staged') === 'true',
+      status: (c.req.query('status') as never) || undefined,
+    });
+    return c.json({ batches });
+  });
+
+  app.post('/api/v1/batches/:batchId/ack', (c) => {
+    const batch = batchService.ackBatch(c.req.param('batchId'));
+    return c.json({ batch });
+  });
+
+  app.post('/api/v1/batches/:batchId/release', (c) => {
+    const batch = batchService.releaseBatch(c.req.param('batchId'));
+    return c.json({ batch });
+  });
+
+  app.get('/api/v1/status', (c) => {
+    const staleMinutes = parseOptionalInt(c.req.query('stale_minutes')) ?? opts.staleMinutes ?? 60;
+    return c.json(batchService.getStatus({ staleMinutes }));
+  });
+
+  app.get('/api/v1/verify', (c) => {
+    const project = c.req.query('project');
+    if (!project) return c.json({ error: 'Missing required query param "project"' }, 400);
+    const result = batchService.verifyScope({
+      project,
+      scope_key: c.req.query('scope_key') || undefined,
+      pr: parseOptionalInt(c.req.query('pr')),
+      revision: c.req.query('revision') || undefined,
+      strict_revision: c.req.query('strict_revision') === 'true',
+    });
+    return c.json(result);
+  });
+
+  app.post('/api/v1/prune', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { older_than_days?: number };
+    const days = body.older_than_days ?? 7;
+    const result = batchService.pruneOldRecords(days);
+    const swept = mediaStore.sweepOrphans();
+    return c.json({ ...result, swept_media: swept });
+  });
+
+  // Temporary media endpoint with full HTTP Range (206 / 416) for iOS Safari video playback
+  app.get('/media/:hash', (c) => {
+    const file = mediaStore.resolveFile(c.req.param('hash'));
+    if (!file) return c.json({ error: 'Media not found' }, 404);
+
+    const rangeHeader = c.req.header('range');
+    const baseHeaders: Record<string, string> = {
+      'Content-Type': file.mimeType,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+    };
+
+    if (rangeHeader) {
+      const parsed = parseRangeHeader(rangeHeader, file.size);
+      if (parsed === 'invalid') {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${file.size}` },
+        });
+      }
+      const { start, end } = parsed;
+      const chunkLen = end - start + 1;
+      const stream = Readable.toWeb(fs.createReadStream(file.filePath, { start, end })) as ReadableStream;
+      return new Response(stream, {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          'Content-Range': `bytes ${start}-${end}/${file.size}`,
+          'Content-Length': String(chunkLen),
+        },
+      });
+    }
+
+    const stream = Readable.toWeb(fs.createReadStream(file.filePath)) as ReadableStream;
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        'Content-Length': String(file.size),
+      },
+    });
+  });
+
+  // Unknown /api/* routes return 404 JSON instead of SPA index.html
+  app.all('/api/*', (c) => c.json({ error: 'Not Found' }, 404));
+
+  // Static PWA assets + SPA fallback
+  if (opts.webDistDir && fs.existsSync(opts.webDistDir)) {
+    const rootDir = path.resolve(opts.webDistDir);
+    const rootPrefix = rootDir.endsWith(path.sep) ? rootDir : `${rootDir}${path.sep}`;
+    const indexHtmlPath = path.join(rootDir, 'index.html');
+
+    app.get('*', (c) => {
+      const reqPath = c.req.path === '/' ? '/index.html' : c.req.path;
+      const safeRel = path.normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, '');
+      const fullPath = path.resolve(rootDir, `.${path.sep}${safeRel}`);
+
+      const target =
+        (fullPath === rootDir || fullPath.startsWith(rootPrefix)) &&
+        fs.existsSync(fullPath) &&
+        fs.statSync(fullPath).isFile()
+          ? fullPath
+          : indexHtmlPath;
+
+      if (!fs.existsSync(target)) return c.text('Not Found', 404);
+      const ext = path.extname(target).toLowerCase();
+      const cacheControl = reqPath.startsWith('/assets/')
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache';
+      return new Response(fs.readFileSync(target), {
+        status: 200,
+        headers: {
+          'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
+          'Cache-Control': cacheControl,
+        },
+      });
+    });
+  }
+
+  return {
+    app,
+    db,
+    close: () => db.close(),
+  };
+}

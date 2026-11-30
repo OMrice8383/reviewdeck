@@ -1,0 +1,18 @@
+{
+  "name": "ReviewDeck",
+  "short_name": "ReviewDeck",
+  "description": "スマホで片手スワイプできるAI開発向けビジュアルレビューツール",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0d12",
+  "theme_color": "#0c0d12",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
