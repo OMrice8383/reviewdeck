@@ -1021,8 +1021,13 @@ reviewdeck host use new-host</code></pre>
       <p>「確定してAIへ返す」を押す前なら、画面下の黄色い <strong>↶（元に戻す）</strong> ボタンで直前のカードをすぐ戻せます。</p>
     </details>
     <details>
-      <summary>Q. アクセスにパスワード（トークン）を掛けたい</summary>
-      <p>サーバー起動時に環境変数 <code>REVIEWDECK_TOKEN=任意の文字列</code>（または <code>--token</code>）を指定してください。スマホ画面では初回に1回だけ入力画面が出て、次回からは自動でつながります。</p>
+      <summary>Q. アクセスにパスワード（トークン）を掛けたい／今のトークンを確認したい</summary>
+      <p>サーバー起動時に環境変数 <code>REVIEWDECK_TOKEN=任意の文字列</code>（または <code>--token</code>）を指定してください。スマホ画面では初回に1回だけ入力画面が出て、次回からは自動でつながります。Orchard 連携などで自動生成されたトークンは <code>~/.config/reviewdeck/server.env</code> に保存されており、以下のコマンドで確認できます（<code>REVIEWDECK_TOKEN=</code> の右側を貼り付け、他人やGitには共有しないでください）。</p>
+      <pre><code># Windows (PowerShell)
+Get-Content "$HOME\.config\reviewdeck\server.env"
+
+# Linux / macOS
+cat ~/.config/reviewdeck/server.env</code></pre>
     </details>
     <details>
       <summary>Q. スマホからページが開けない</summary>
