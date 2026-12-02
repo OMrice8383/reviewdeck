@@ -17,8 +17,10 @@ describe('batchService', () => {
     const reviews = createReviewService(db, media);
     const batches = createBatchService(db);
 
+    const m = media.save(Buffer.from('img'), 'image/png');
+    const img = [{ kind: 'image' as const, media_hash: m.hash, mime_type: 'image/png' }];
     const [c1] = cards.createCards([
-      { project: 'p', item_key: 'k1', revision: 'r1', title: 'T1', meta: { pr_number: 1, assignee: 'pm' } },
+      { project: 'p', item_key: 'k1', revision: 'r1', title: 'T1', meta: { pr_number: 1, assignee: 'pm' }, media: img },
     ]).cards;
     reviews.stageReview(c1.id, { decision: 'approved', use_as_reference: true, comment: 'これをお手本に' });
     reviews.publishScope({ project: 'p', scope_key: 'pr:1' });
@@ -46,7 +48,9 @@ describe('batchService', () => {
     const reviews = createReviewService(db, media);
     const batches = createBatchService(db);
 
-    const [c1] = cards.createCards([{ project: 'p', item_key: 'k1', revision: 'r1', title: 'T1' }]).cards;
+    const m = media.save(Buffer.from('img'), 'image/png');
+    const img = [{ kind: 'image' as const, media_hash: m.hash, mime_type: 'image/png' }];
+    const [c1] = cards.createCards([{ project: 'p', item_key: 'k1', revision: 'r1', title: 'T1', media: img }]).cards;
     reviews.stageReview(c1.id, { decision: 'rejected', reason_codes: ['copy'] });
     const { batches: [b] } = reviews.publishScope({ project: 'p' });
     batches.claimBatches({ project: 'p', claimed_by: 'pi-1' });
@@ -68,9 +72,11 @@ describe('batchService', () => {
     const reviews = createReviewService(db, media);
     const batches = createBatchService(db);
 
+    const m = media.save(Buffer.from('img'), 'image/png');
+    const img = [{ kind: 'image' as const, media_hash: m.hash, mime_type: 'image/png' }];
     const [c1, c2] = cards.createCards([
-      { project: 'p', item_key: 'a', revision: 'sha1', title: 'A', meta: { pr_number: 42 } },
-      { project: 'p', item_key: 'b', revision: 'sha1', title: 'B', meta: { pr_number: 42 } },
+      { project: 'p', item_key: 'a', revision: 'sha1', title: 'A', meta: { pr_number: 42 }, media: img },
+      { project: 'p', item_key: 'b', revision: 'sha1', title: 'B', meta: { pr_number: 42 }, media: img },
     ]).cards;
     reviews.stageReview(c1.id, { decision: 'approved' });
     reviews.deferCard(c2.id);
@@ -81,7 +87,7 @@ describe('batchService', () => {
     expect(batches.verifyScope({ project: 'p', scope_key: 'pr:42', revision: 'sha1' }).passed).toBe(false);
 
     const [b2] = cards.createCards([
-      { project: 'p', item_key: 'b', revision: 'sha2', title: 'B', meta: { pr_number: 42 } },
+      { project: 'p', item_key: 'b', revision: 'sha2', title: 'B', meta: { pr_number: 42 }, media: img },
     ]).cards;
     reviews.stageReview(b2.id, { decision: 'approved' });
     reviews.publishScope({ project: 'p', scope_key: 'pr:42' });
@@ -104,7 +110,9 @@ describe('batchService', () => {
     const reviews = createReviewService(db, media);
     const batches = createBatchService(db);
 
-    const [c1] = cards.createCards([{ project: 'p', item_key: 'a', revision: 'sha1', title: 'A' }]).cards;
+    const m = media.save(Buffer.from('img'), 'image/png');
+    const img = [{ kind: 'image' as const, media_hash: m.hash, mime_type: 'image/png' }];
+    const [c1] = cards.createCards([{ project: 'p', item_key: 'a', revision: 'sha1', title: 'A', media: img }]).cards;
     reviews.stageReview(c1.id, { decision: 'approved' });
 
     // Staged (not published) must NOT pass verifyScope

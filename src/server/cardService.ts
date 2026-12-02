@@ -215,6 +215,21 @@ export function createCardService(db: DatabaseSync, mediaStore: MediaStore): Car
             meta.issue_url = validateHttpUrl(meta.issue_url, 'meta.issue_url') ?? undefined;
           }
 
+          const isDecisionCard =
+            String(meta.assignee ?? '').trim().toLowerCase() === 'human-decision'
+            || String((meta as Record<string, unknown>).card_type ?? '').trim().toLowerCase() === 'decision';
+          const mediaList = raw.media ?? [];
+          if (!isDecisionCard && mediaList.length === 0) {
+            throw new CardValidationError(
+              'Visual review cards require at least one image or video (--image / --before & --after / --video). For text-only human decisions, use --assignee human-decision.',
+            );
+          }
+          if (isDecisionCard && !plainSummary) {
+            throw new CardValidationError(
+              'Decision cards (--assignee human-decision) require plain_summary explaining what the human needs to decide or do in plain Japanese.',
+            );
+          }
+
           const lintWarnings = lintPlainJapanese({
             title,
             plain_summary: plainSummary,
@@ -309,7 +324,6 @@ export function createCardService(db: DatabaseSync, mediaStore: MediaStore): Car
             now,
           );
 
-          const mediaList = raw.media ?? [];
           for (let i = 0; i < mediaList.length; i++) {
             const m = mediaList[i];
             db.prepare(

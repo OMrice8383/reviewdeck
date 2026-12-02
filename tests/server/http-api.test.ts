@@ -46,10 +46,27 @@ describe('HTTP API and Range media streaming', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-e2e-'));
     const { app, close } = createApp({ dataDir: dir });
 
-    const created = (await (await app.request('/api/v1/cards', {
+    const noImg = await app.request('/api/v1/cards', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ project: 'demo', item_key: 'hero', revision: 'abc1234', title: 'トップ画面の余白' }),
+    });
+    expect(noImg.status).toBe(400);
+
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.from('89504e470d0a1a0a', 'hex')], { type: 'image/png' }), 'hero.png');
+    const mediaUp = (await (await app.request('/api/v1/media', {
+      method: 'POST',
+      body: form,
+    })).json()) as { hash: string };
+
+    const created = (await (await app.request('/api/v1/cards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project: 'demo', item_key: 'hero', revision: 'abc1234', title: 'トップ画面の余白',
+        media: [{ kind: 'image', media_hash: mediaUp.hash, mime_type: 'image/png' }],
+      }),
     })).json()) as { cards: Array<{ id: string }> };
     const cardId = created.cards[0].id;
 

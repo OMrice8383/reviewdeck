@@ -15,9 +15,12 @@ describe('reviewService', () => {
     const cards = createCardService(db, media);
     const reviews = createReviewService(db, media);
 
+    const m = media.save(Buffer.from('img'), 'image/png');
+    const img = [{ kind: 'image' as const, media_hash: m.hash, mime_type: 'image/png' }];
+
     const [c1, c2] = cards.createCards([
-      { project: 'deep-os', item_key: 'card-style', revision: 'r1', title: 'カード見た目', meta: { pr_number: 42, assignee: 'pm-web' } },
-      { project: 'deep-os', item_key: 'footer', revision: 'r1', title: 'フッター', meta: { pr_number: 42, assignee: 'pm-web' } },
+      { project: 'deep-os', item_key: 'card-style', revision: 'r1', title: 'カード見た目', meta: { pr_number: 42, assignee: 'pm-web' }, media: img },
+      { project: 'deep-os', item_key: 'footer', revision: 'r1', title: 'フッター', meta: { pr_number: 42, assignee: 'pm-web' }, media: img },
     ]).cards;
 
     const r1 = reviews.stageReview(c1.id, {
@@ -53,7 +56,7 @@ describe('reviewService', () => {
         project: 'p', item_key: 'a', revision: 'r1', title: 'A', meta: { pr_number: 7, assignee: 'worker-ui' },
         media: [{ kind: 'compare', before_media_hash: shared.hash, media_hash: unique.hash, mime_type: 'image/png' }],
       },
-      { project: 'p', item_key: 'b', revision: 'r1', title: 'B', meta: { pr_number: 7, assignee: 'worker-api' } },
+      { project: 'p', item_key: 'b', revision: 'r1', title: 'B', meta: { pr_number: 7, assignee: 'worker-api' }, media: [{ kind: 'image', media_hash: shared.hash, mime_type: 'image/png' }] },
       {
         project: 'p', item_key: 'c', revision: 'r1', title: 'C', meta: { pr_number: 7, assignee: 'worker-ui' },
         media: [{ kind: 'image', media_hash: shared.hash, mime_type: 'image/png' }],
