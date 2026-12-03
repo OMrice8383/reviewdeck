@@ -14,6 +14,7 @@ interface TinderCardProps {
 
 const SWIPE_X_THRESHOLD = 95;
 const SWIPE_UP_THRESHOLD = -105;
+const TAP_SLOP = 8;
 
 export function TinderCard({
   card,
@@ -28,6 +29,7 @@ export function TinderCard({
   const [dragging, setDragging] = useState(false);
   const [flyOut, setFlyOut] = useState<'right' | 'left' | 'up' | null>(null);
   const [showInfo, setShowInfo] = useState(false);
+  const [mediaIndex, setMediaIndex] = useState(0);
   const startRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const offsetRef = useRef({ x: 0, y: 0 });
   const flyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -82,6 +84,18 @@ export function TinderCard({
     startRef.current = null;
     const finalOffset = offsetRef.current;
 
+    // Tinder-style tap: right half = next image, left half = previous (stops at both ends)
+    if (Math.abs(finalOffset.x) < TAP_SLOP && Math.abs(finalOffset.y) < TAP_SLOP) {
+      offsetRef.current = { x: 0, y: 0 };
+      setOffset({ x: 0, y: 0 });
+      if (card.media.length > 1) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const delta = e.clientX - rect.left >= rect.width / 2 ? 1 : -1;
+        setMediaIndex((i) => Math.max(0, Math.min(card.media.length - 1, i + delta)));
+      }
+      return;
+    }
+
     if (finalOffset.x >= SWIPE_X_THRESHOLD) {
       triggerAction('right', onLike);
     } else if (finalOffset.x <= -SWIPE_X_THRESHOLD) {
@@ -122,7 +136,7 @@ export function TinderCard({
         }}
         className="relative min-h-0 flex-1 touch-none overflow-hidden rounded-[28px] border border-white/10 bg-zinc-900 shadow-[0_18px_50px_rgba(0,0,0,0.65)] select-none"
       >
-        <MediaViewport media={card.media} title={card.title} isActive={isTop} />
+        <MediaViewport media={card.media} title={card.title} isActive={isTop} index={mediaIndex} />
 
         {/* Tinder-style LIKE / NOPE / あとで stamps */}
         {likeOpacity > 0.02 && (

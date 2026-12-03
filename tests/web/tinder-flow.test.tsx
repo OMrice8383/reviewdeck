@@ -129,8 +129,7 @@ describe('Tinder mobile UI interactions', () => {
     expect(swipeSurface?.contains(closeBtn)).toBe(false);
     fireEvent.click(closeBtn);
 
-    // Dragging starting on left edge zone of multi-media card must still trigger LIKE swipe
-    const prevZone = screen.getByTestId('media-edge-prev');
+    // Dragging starting on the left side of a multi-media card must still trigger LIKE swipe
     const dispatchPointer = (type: string, x: number, y: number) => {
       const ev = new Event(type, { bubbles: true });
       Object.defineProperties(ev, {
@@ -138,12 +137,69 @@ describe('Tinder mobile UI interactions', () => {
         clientY: { value: y },
         pointerId: { value: 1 },
       });
-      fireEvent(prevZone, ev);
+      fireEvent(swipeSurface!, ev);
     };
     dispatchPointer('pointerdown', 20, 150);
     dispatchPointer('pointermove', 160, 150);
     dispatchPointer('pointerup', 160, 150);
     await waitFor(() => expect(onLike).toHaveBeenCalledTimes(1));
+  });
+
+  it('moves through multiple images Tinder-style: tap right half = next, left half = prev, stops at ends', () => {
+    const onLike = vi.fn();
+    const onReject = vi.fn();
+    const card = {
+      id: 'c4',
+      project: 'deep-os',
+      scope_key: 'pr:42',
+      item_key: 'gallery',
+      version_num: 1,
+      revision: 'abc1234',
+      title: 'ギャラリー',
+      checklist: [],
+      meta: {},
+      status: 'pending' as const,
+      media: [
+        { id: 'm1', sort_order: 0, kind: 'image' as const, media_hash: 'a'.repeat(64), mime_type: 'image/png', label: '1枚目' },
+        { id: 'm2', sort_order: 1, kind: 'image' as const, media_hash: 'b'.repeat(64), mime_type: 'image/png', label: '2枚目' },
+        { id: 'm3', sort_order: 2, kind: 'image' as const, media_hash: 'c'.repeat(64), mime_type: 'image/png', label: '3枚目' },
+      ],
+      created_at: '2026-11-30T00:00:00Z',
+    };
+    const { container } = render(
+      <TinderCard card={card} isTop onLike={onLike} onReject={onReject} onDefer={() => {}} />,
+    );
+    const surface = container.querySelector('[data-swipe-surface="true"]') as HTMLElement;
+    surface.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 300, bottom: 500, width: 300, height: 500, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+    const tap = (x: number) => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        const ev = new Event(type, { bubbles: true });
+        Object.defineProperties(ev, {
+          clientX: { value: x },
+          clientY: { value: 200 },
+          pointerId: { value: 1 },
+        });
+        fireEvent(surface, ev);
+      }
+    };
+    const shown = () => screen.getByRole('img').getAttribute('alt');
+
+    expect(shown()).toBe('1枚目');
+    tap(250);
+    expect(shown()).toBe('2枚目');
+    tap(250);
+    expect(shown()).toBe('3枚目');
+    tap(250); // last image: stays
+    expect(shown()).toBe('3枚目');
+    tap(50);
+    expect(shown()).toBe('2枚目');
+    tap(50);
+    tap(50); // first image: stays
+    expect(shown()).toBe('1枚目');
+    expect(onLike).not.toHaveBeenCalled();
+    expect(onReject).not.toHaveBeenCalled();
   });
 
   it('keeps JSONコピー button available in ScopesView even after staged_count becomes 0 (Important #6)', () => {

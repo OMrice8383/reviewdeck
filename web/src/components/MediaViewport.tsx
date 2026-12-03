@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CardMediaRecord } from '../../../src/shared/types.js';
 
@@ -6,14 +6,14 @@ interface MediaViewportProps {
   media: CardMediaRecord[];
   title: string;
   isActive?: boolean;
+  /** Currently shown media index (controlled by the card's tap handling). */
+  index?: number;
 }
 
-export function MediaViewport({ media, title, isActive = true }: MediaViewportProps) {
-  const [index, setIndex] = useState(0);
+export function MediaViewport({ media, title, isActive = true, index = 0 }: MediaViewportProps) {
   const [splitPct, setSplitPct] = useState(50);
   const [toggleMode, setToggleMode] = useState<'split' | 'before' | 'after'>('split');
   const [fullscreen, setFullscreen] = useState(false);
-  const tapStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const safeIndex = Math.min(index, Math.max(0, media.length - 1));
   const current = media[safeIndex];
@@ -34,20 +34,6 @@ export function MediaViewport({ media, title, isActive = true }: MediaViewportPr
 
   const cycleMode = () => {
     setToggleMode((m) => (m === 'split' ? 'before' : m === 'before' ? 'after' : 'split'));
-  };
-
-  const handleEdgeDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    tapStartRef.current = { x: e.clientX, y: e.clientY };
-  };
-
-  const handleEdgeUp = (delta: -1 | 1) => (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!tapStartRef.current) return;
-    const dx = Math.abs(e.clientX - tapStartRef.current.x);
-    const dy = Math.abs(e.clientY - tapStartRef.current.y);
-    tapStartRef.current = null;
-    if (dx < 8 && dy < 8) {
-      setIndex((i) => Math.max(0, Math.min(media.length - 1, i + delta)));
-    }
   };
 
   const renderVisual = (isZoomed: boolean) => {
@@ -171,23 +157,6 @@ export function MediaViewport({ media, title, isActive = true }: MediaViewportPr
 
         {renderVisual(false)}
 
-        {/* Tap-only edge zones: allow swipe drags through while switching media on quick tap */}
-        {media.length > 1 && (
-          <>
-            <div
-              data-testid="media-edge-prev"
-              onPointerDown={handleEdgeDown}
-              onPointerUp={handleEdgeUp(-1)}
-              className="absolute inset-y-12 left-0 z-10 w-1/4"
-            />
-            <div
-              data-testid="media-edge-next"
-              onPointerDown={handleEdgeDown}
-              onPointerUp={handleEdgeUp(1)}
-              className="absolute inset-y-12 right-0 z-10 w-1/4"
-            />
-          </>
-        )}
 
         <button
           type="button"
