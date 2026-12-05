@@ -217,7 +217,7 @@ export function createReviewService(db: DatabaseSync, mediaStore: MediaStore): R
           const meta = JSON.parse(row.meta_json) as CardMeta;
           if (meta.kind === 'reviewdeck_clarification' || meta.kind === 'reviewdeck_wait_question') {
             const source = db.prepare(`UPDATE batches SET clarification_answer = json_object('question', json_extract(wait_for, '$.question'), 'decision', ?, 'comment', ?),
-              wait_for = NULL, question_card_id = NULL WHERE status = 'ready' AND question_card_id = ? RETURNING id`)
+              wait_for = NULL, retry_count = 0, question_card_id = NULL WHERE status = 'ready' AND question_card_id = ? RETURNING id`)
               .get(row.decision, row.comment, row.card_id);
             if (source || meta.kind === 'reviewdeck_wait_question') {
               db.prepare("UPDATE reviews SET publish_state = 'acked' WHERE id = ?").run(row.review_id);

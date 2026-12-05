@@ -175,7 +175,7 @@ export function createBatchService(db: DatabaseSync): BatchService {
     const source = db.prepare(`UPDATE batches AS b SET
       clarification_answer = (SELECT json_object('question', json_extract(b.wait_for, '$.question'), 'decision', r.decision, 'comment', r.comment)
         FROM reviews r WHERE r.batch_id = ? AND r.card_id = b.question_card_id AND r.publish_state != 'cancelled'),
-      wait_for = NULL, question_card_id = NULL
+      wait_for = NULL, retry_count = 0, question_card_id = NULL
       WHERE b.status = 'ready' AND b.question_card_id IN (SELECT card_id FROM reviews WHERE batch_id = ? AND publish_state != 'cancelled')
       AND (SELECT COUNT(*) FROM reviews WHERE batch_id = ? AND publish_state != 'cancelled') = 1`)
       .run(answerBatch, answerBatch, answerBatch);
@@ -357,7 +357,7 @@ export function createBatchService(db: DatabaseSync): BatchService {
 
     resumeIssue(batchId, issue) {
       const wait = parseWait({ issue });
-      const row = db.prepare(`UPDATE batches SET wait_for = NULL WHERE id = ? AND status = 'ready' AND wait_for = ? RETURNING *`)
+      const row = db.prepare(`UPDATE batches SET wait_for = NULL, retry_count = 0 WHERE id = ? AND status = 'ready' AND wait_for = ? RETURNING *`)
         .get(batchId, JSON.stringify(wait)) as unknown as BatchRow | undefined;
       if (!row) throw new BatchError('Batch is not waiting on this issue', 409);
       return mapBatch(row);

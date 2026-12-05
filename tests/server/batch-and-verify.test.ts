@@ -71,7 +71,9 @@ describe('batchService', () => {
       expect(service.claimBatches({all: true})).toBeNull();
       expect(service.exportBatches({status: 'ready'})).toEqual([]);
       expect(service.listReady()).toEqual([]);
-      service.resumeIssue(batch.id, 'org/repo#4');
+      expect(service.resumeIssue(batch.id, 'org/repo#4').retry_count).toBe(0);
+      service.claimBatches(filter);
+      expect(service.releaseBatch(batch.id).retry_count).toBe(1);
       service.claimBatches(filter);
       const question = { question: 'この案でよいですか？' };
       expect(service.releaseBatch(batch.id, question).retry_count).toBe(1);
@@ -84,7 +86,7 @@ describe('batchService', () => {
       reviewer.publishScope();
       expect(service.listReady().map((b) => b.id)).toEqual([batch.id]);
       expect(service.claimBatches(filter)).toMatchObject({
-        retry_count: 1, clarification_answer: { question: question.question, decision: 'rejected', comment: '別案で' },
+        retry_count: 0, clarification_answer: { question: question.question, decision: 'rejected', comment: '別案で' },
       });
     } finally {
       db.close();
