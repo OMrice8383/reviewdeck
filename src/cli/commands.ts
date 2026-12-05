@@ -33,7 +33,7 @@ Usage:
   reviewdeck check [--project <p>] [--pr <n>] [--scope <k>] [--assignee <a>] [--only-rejected]
   reviewdeck export [--project <p>] [--pr <n>] [--scope <k>] [--assignee <a>] [--claim] [--all] [--only-rejected] [--include-staged] [--batch <id>]
   reviewdeck ack --batch <id>
-  reviewdeck release --batch <id>
+  reviewdeck release --batch <id> [--wait-question <question> | --wait-issue <owner/repo#number>]
   reviewdeck status [--stale-claims] [--stale-minutes 60]
   reviewdeck verify --project <p> [--pr <n>|--scope <k>] [--revision <sha>] [--strict-revision]
   reviewdeck prune [--older-than 7d]
@@ -317,6 +317,7 @@ export async function runCli(
 
       if (values.claim) {
         const res = await client.request<Record<string, unknown>>('POST', '/api/v1/batches/claim', {
+          batch_id: values.batch,
           project: values.project,
           scope_key: values.scope,
           pr: values.pr ? Number(values.pr) : undefined,
@@ -352,15 +353,28 @@ export async function runCli(
     if (cmd === 'ack' || cmd === 'release') {
       const { values } = parseArgs({
         args: rest,
-        options: { batch: { type: 'string' } },
+        options: {
+          batch: { type: 'string' },
+          'wait-question': { type: 'string' },
+          'wait-issue': { type: 'string' },
+        },
       });
       if (!values.batch) {
         io.stderr(`Usage: reviewdeck ${cmd} --batch <batch_id>\n`);
         return 2;
       }
+      const question = values['wait-question'];
+      const issue = values['wait-issue'];
+      if ((question !== undefined && issue !== undefined) ||
+          (cmd === 'ack' && (question !== undefined || issue !== undefined))) {
+        io.stderr('Specify at most one wait condition, with release only.\n');
+        return 2;
+      }
+      const waitFor = question !== undefined ? { question } : issue !== undefined ? { issue } : undefined;
       const res = await client.request<Record<string, unknown>>(
         'POST',
         `/api/v1/batches/${encodeURIComponent(values.batch)}/${cmd}`,
+        waitFor ? { wait_for: waitFor } : undefined,
       );
       if (res.status >= 400) {
         io.stderr(`${res.data.error ?? `HTTP ${res.status}`}\n`);

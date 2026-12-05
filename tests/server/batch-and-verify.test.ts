@@ -9,6 +9,89 @@ import { createReviewService } from '../../src/server/reviewService.js';
 import { createBatchService } from '../../src/server/batchService.js';
 
 describe('batchService', () => {
+  it('adopts an in-flight legacy answer without issuing a second question or dispatching two workers', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-legacy-wait-'));
+    const db = openDatabase(dir);
+    try {
+      const media = createMediaStore(dir, db);
+      const cards = createCardService(db, media);
+      const reviews = createReviewService(db, media);
+      const batches = createBatchService(db);
+      const input = { project: 'p', title: '確認', revision: 'rev', plain_summary: 'どちらにしますか？', meta: { assignee: 'human-decision' } };
+      const [sourceCard] = cards.createCards([{ ...input, item_key: 'source' }]).cards;
+      reviews.stageReview(sourceCard.id, { decision: 'approved' });
+      const { batches: [source] } = reviews.publishScope();
+      const key = `clarify:${source.id}`;
+      const [legacyCard] = cards.createCards([{ ...input, item_key: key, scope_key: key,
+        meta: { ...input.meta, source_batch_id: source.id, kind: 'reviewdeck_clarification' } }]).cards;
+      reviews.stageReview(legacyCard.id, { decision: 'rejected', comment: 'タブを残す' });
+      const { batches: [answer] } = reviews.publishScope();
+      batches.claimBatches({ batch_id: answer.id });
+      batches.claimBatches({ batch_id: source.id });
+      batches.releaseBatch(source.id, {question: input.plain_summary});
+      expect(batches.claimBatches({all: true})).toBeNull();
+      expect(db.prepare('SELECT count(*) AS n FROM cards').get()?.n).toBe(2);
+      // The owner gives up the legacy claim. Only the original batch is now actionable.
+      batches.releaseBatch(answer.id);
+      expect(batches.listReady().map((b) => b.id)).toEqual([source.id]);
+      expect(batches.claimBatches({batch_id: source.id})).toMatchObject({
+        clarification_answer: {question: input.plain_summary, decision: 'rejected', comment: 'タブを残す'},
+      });
+    } finally {
+      db.close();
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('parks ready batches across restarts, counts only ordinary releases and resumes on published answers', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-wait-'));
+    let db = openDatabase(dir);
+    try {
+      const media = createMediaStore(dir, db);
+      const cards = createCardService(db, media);
+      const reviews = createReviewService(db, media);
+      const [source] = cards.createCards([{ project: 'p', item_key: 'first', title: 'First', revision: 'rev',
+        plain_summary: '内容を確認してください', meta: { assignee: 'human-decision' } }]).cards;
+      reviews.stageReview(source.id, { decision: 'approved' });
+      const { batches: [batch] } = reviews.publishScope();
+      let service = createBatchService(db);
+      const filter = { batch_id: batch.id };
+      expect(service.claimBatches({ batch_id: 'nonexistent' })).toBeNull();
+      service.claimBatches(filter);
+      expect(() => service.releaseBatch(batch.id, { issue: 'bad' })).toThrow();
+      expect(service.releaseBatch(batch.id).retry_count).toBe(1);
+      service.claimBatches(filter);
+      service.releaseBatch(batch.id, { issue: 'Org/Repo#4' });
+      expect(() => service.resumeIssue(batch.id, 'org/repo#5')).toThrow();
+      db.close();
+      db = openDatabase(dir);
+      service = createBatchService(db);
+      expect(service.listWaiting()[0].wait_for).toEqual({ issue: 'org/repo#4' });
+      expect(service.claimBatches(filter)).toBeNull();
+      expect(service.claimBatches({all: true})).toBeNull();
+      expect(service.exportBatches({status: 'ready'})).toEqual([]);
+      expect(service.listReady()).toEqual([]);
+      service.resumeIssue(batch.id, 'org/repo#4');
+      service.claimBatches(filter);
+      const question = { question: 'この案でよいですか？' };
+      expect(service.releaseBatch(batch.id, question).retry_count).toBe(1);
+      service.releaseBatch(batch.id, question);
+      const pending = db.prepare("SELECT id FROM cards WHERE status = 'pending'").all();
+      expect(pending).toHaveLength(1);
+      const reviewer = createReviewService(db, createMediaStore(dir, db));
+      reviewer.stageReview(String(pending[0].id), { decision: 'rejected', comment: '別案で' });
+      expect(service.claimBatches(filter)).toBeNull();
+      reviewer.publishScope();
+      expect(service.listReady().map((b) => b.id)).toEqual([batch.id]);
+      expect(service.claimBatches(filter)).toMatchObject({
+        retry_count: 1, clarification_answer: { question: question.question, decision: 'rejected', comment: '別案で' },
+      });
+    } finally {
+      db.close();
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
   it('triggers ready check on all-approved by default, skips with only_rejected, and claims FIFO without double-claim (Review Focus #3)', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-b1-'));
     const db = openDatabase(dir);

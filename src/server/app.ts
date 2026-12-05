@@ -240,8 +240,23 @@ export function createApp(opts: CreateAppOptions) {
     return c.json({ batch });
   });
 
-  app.post('/api/v1/batches/:batchId/release', (c) => {
-    const batch = batchService.releaseBatch(c.req.param('batchId'));
+  app.get('/api/v1/batches/waiting', (c) => c.json({ batches: batchService.listWaiting() }));
+
+  app.post('/api/v1/batches/:batchId/resume', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    return c.json({ batch: batchService.resumeIssue(c.req.param('batchId'), body?.issue) });
+  });
+
+  app.post('/api/v1/batches/:batchId/release', async (c) => {
+    const raw = await c.req.text();
+    let body: { wait_for?: unknown } = {};
+    if (raw) {
+      try { body = JSON.parse(raw); } catch { return c.json({ error: 'Invalid release JSON' }, 400); }
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => key !== 'wait_for')) {
+        return c.json({ error: 'Invalid release options' }, 400);
+      }
+    }
+    const batch = batchService.releaseBatch(c.req.param('batchId'), body.wait_for);
     return c.json({ batch });
   });
 

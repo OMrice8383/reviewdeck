@@ -189,7 +189,7 @@ export function createReviewService(db: DatabaseSync, mediaStore: MediaStore): R
       withTransaction(db, () => {
         const rows = db
           .prepare(
-            `SELECT r.id AS review_id, r.card_id, r.decision, c.project, c.scope_key, c.meta_json
+            `SELECT r.id AS review_id, r.card_id, r.decision, r.comment, c.project, c.scope_key, c.meta_json
              FROM reviews r
              JOIN cards c ON c.id = r.card_id
              WHERE ${clauses.join(' AND ')}
@@ -199,6 +199,7 @@ export function createReviewService(db: DatabaseSync, mediaStore: MediaStore): R
             review_id: string;
             card_id: string;
             decision: 'approved' | 'rejected';
+            comment: string;
             project: string;
             scope_key: string;
             meta_json: string;
@@ -214,6 +215,15 @@ export function createReviewService(db: DatabaseSync, mediaStore: MediaStore): R
 
         for (const row of rows) {
           const meta = JSON.parse(row.meta_json) as CardMeta;
+          if (meta.kind === 'reviewdeck_clarification' || meta.kind === 'reviewdeck_wait_question') {
+            const source = db.prepare(`UPDATE batches SET clarification_answer = json_object('question', json_extract(wait_for, '$.question'), 'decision', ?, 'comment', ?),
+              wait_for = NULL, question_card_id = NULL WHERE status = 'ready' AND question_card_id = ? RETURNING id`)
+              .get(row.decision, row.comment, row.card_id);
+            if (source || meta.kind === 'reviewdeck_wait_question') {
+              db.prepare("UPDATE reviews SET publish_state = 'acked' WHERE id = ?").run(row.review_id);
+              continue;
+            }
+          }
           const assignee = (meta.assignee ?? '').trim();
           const key = `${row.project}\0${row.scope_key}\0${assignee}`;
           let g = groups.get(key);

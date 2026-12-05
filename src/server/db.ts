@@ -85,6 +85,15 @@ export function openDatabase(dataDir: string): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_reviews_state ON reviews(publish_state);
   `);
 
+  withTransaction(db, () => {
+    if (db.prepare("SELECT 1 FROM pragma_table_info('batches') WHERE name = 'wait_for'").get()) return;
+    db.exec(`
+      ALTER TABLE batches ADD COLUMN wait_for TEXT;
+      ALTER TABLE batches ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE batches ADD COLUMN question_card_id TEXT;
+      ALTER TABLE batches ADD COLUMN clarification_answer TEXT;
+    `);
+  }, true);
   return db;
 }
 

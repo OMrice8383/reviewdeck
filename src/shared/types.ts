@@ -28,6 +28,8 @@ export const REASON_LABEL_MAP: Record<string, string> = Object.fromEntries(
 );
 
 export interface CardMeta {
+  kind?: string;
+  source_batch_id?: string;
   repo?: string;
   pr_number?: number;
   pr_url?: string;
@@ -108,7 +110,16 @@ export interface ReviewRecord {
   reviewed_at: string;
 }
 
+export type BatchWait = { question: string } | { issue: string };
+export interface ClarificationAnswer {
+  question: string;
+  decision: ReviewDecision;
+  comment: string;
+}
+
 export interface BatchRecord {
+  wait_for?: BatchWait;
+  retry_count?: number;
   id: string;
   project: string;
   scope_key: string;
@@ -141,6 +152,9 @@ export interface BatchExportApprovedItem {
 }
 
 export interface BatchExportPayload {
+  retry_count?: number;
+  wait_for?: BatchWait;
+  clarification_answer?: ClarificationAnswer;
   schema_version: typeof SCHEMA_VERSION;
   batch_id: string;
   project: string;

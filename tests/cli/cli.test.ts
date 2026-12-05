@@ -58,6 +58,15 @@ describe('reviewdeck CLI', () => {
     const batch = JSON.parse(exp.out) as { batch_id: string; approved_items: Array<{ comment?: string }> };
     expect(batch.approved_items[0].comment).toBe('いい感じ');
 
+    expect((await exec(['release', '--batch', batch.batch_id, '--wait-issue', 'team/base#7'])).code).toBe(0);
+    expect((await exec(['export', '--batch', batch.batch_id, '--claim'])).code).toBe(1);
+    const resume = await fetch(`${srv.url}/api/v1/batches/${batch.batch_id}/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ issue: 'team/base#7' }),
+    });
+    expect(resume.status).toBe(200);
+    expect((await exec(['export', '--batch', batch.batch_id, '--claim'])).code).toBe(0);
     expect((await exec(['ack', '--batch', batch.batch_id])).code).toBe(0);
     expect((await exec(['verify', '--project', 'demo-app', '--pr', '42', '--revision', 'abc1234', '--strict-revision'])).code).toBe(0);
 

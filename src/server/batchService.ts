@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { ulid } from 'ulid';
 import { withTransaction } from './db.js';
 import {
   SCHEMA_VERSION,
@@ -6,6 +7,7 @@ import {
   type BatchExportPayload,
   type BatchExportRejectedItem,
   type BatchRecord,
+  type BatchWait,
   type BatchStatus,
   type CardMeta,
   type CardStatus,
@@ -24,6 +26,9 @@ export class BatchError extends Error {
 }
 
 interface BatchRow {
+  wait_for: string | null;
+  retry_count: number;
+  clarification_answer: string | null;
   id: string;
   project: string;
   scope_key: string;
@@ -52,6 +57,8 @@ interface JoinedReviewRow {
 
 function mapBatch(row: BatchRow): BatchRecord {
   return {
+    retry_count: row.retry_count,
+    ...(row.wait_for ? { wait_for: JSON.parse(row.wait_for) } : {}),
     id: row.id,
     project: row.project,
     scope_key: row.scope_key,
@@ -66,6 +73,7 @@ function mapBatch(row: BatchRow): BatchRecord {
 }
 
 export interface BatchFilter {
+  batch_id?: string;
   project?: string;
   scope_key?: string;
   pr?: number;
@@ -90,7 +98,9 @@ export interface BatchService {
   claimBatches(opts?: ClaimOptions): BatchExportPayload | { batches: BatchExportPayload[] } | null;
   exportBatches(opts?: ExportOptions): BatchExportPayload[];
   ackBatch(batchId: string): BatchRecord;
-  releaseBatch(batchId: string): BatchRecord;
+  releaseBatch(batchId: string, wait?: unknown): BatchRecord;
+  listWaiting(): BatchRecord[];
+  resumeIssue(batchId: string, issue: unknown): BatchRecord;
   getStatus(opts?: { staleMinutes?: number }): {
     ready: number;
     claimed: number;
@@ -107,6 +117,19 @@ export interface BatchService {
 }
 
 const VALID_BATCH_STATUSES = new Set<string>(['ready', 'claimed', 'acked', 'cancelled']);
+const PICKABLE = { clause: "status = 'ready' AND wait_for IS NULL" };
+
+function parseWait(input: unknown): BatchWait {
+  if (input && typeof input === 'object' && Object.keys(input).length === 1) {
+    if ('question' in input && typeof input.question === 'string' && input.question.trim()) {
+      return { question: input.question.trim() };
+    }
+    if ('issue' in input && typeof input.issue === 'string' && /^[\w.-]+\/[\w.-]+#[1-9]\d*$/.test(input.issue)) {
+      return { issue: input.issue.toLowerCase() };
+    }
+  }
+  throw new BatchError('wait_for requires a question or owner/repo#issue', 400);
+}
 
 function buildWhereFromFilter(
   filter: BatchFilter,
@@ -117,6 +140,11 @@ function buildWhereFromFilter(
   if (status) {
     clauses.push(status.clause);
     if (status.params) params.push(...status.params);
+  }
+  if (filter.batch_id !== undefined) {
+    if (typeof filter.batch_id !== 'string' || !filter.batch_id) throw new BatchError('Invalid batch_id', 400);
+    clauses.push('id = ?');
+    params.push(filter.batch_id);
   }
   if (filter.project) {
     clauses.push('project = ?');
@@ -143,6 +171,19 @@ function buildWhereFromFilter(
 }
 
 export function createBatchService(db: DatabaseSync): BatchService {
+  function finishClarificationHandoff(answerBatch: string) {
+    const source = db.prepare(`UPDATE batches AS b SET
+      clarification_answer = (SELECT json_object('question', json_extract(b.wait_for, '$.question'), 'decision', r.decision, 'comment', r.comment)
+        FROM reviews r WHERE r.batch_id = ? AND r.card_id = b.question_card_id AND r.publish_state != 'cancelled'),
+      wait_for = NULL, question_card_id = NULL
+      WHERE b.status = 'ready' AND b.question_card_id IN (SELECT card_id FROM reviews WHERE batch_id = ? AND publish_state != 'cancelled')
+      AND (SELECT COUNT(*) FROM reviews WHERE batch_id = ? AND publish_state != 'cancelled') = 1`)
+      .run(answerBatch, answerBatch, answerBatch);
+    if (!source.changes) return false;
+    db.prepare("UPDATE batches SET status = 'acked' WHERE id = ?").run(answerBatch);
+    db.prepare("UPDATE reviews SET publish_state = 'acked' WHERE batch_id = ? AND publish_state != 'cancelled'").run(answerBatch);
+    return true;
+  }
   function countRemainingUnreviewed(project: string, scopeKey: string): number {
     const row = db
       .prepare(
@@ -201,6 +242,9 @@ export function createBatchService(db: DatabaseSync): BatchService {
     return {
       schema_version: SCHEMA_VERSION,
       batch_id: batch.id,
+      retry_count: batch.retry_count,
+      ...(batch.wait_for ? { wait_for: JSON.parse(batch.wait_for) } : {}),
+      ...(batch.clarification_answer ? { clarification_answer: JSON.parse(batch.clarification_answer) } : {}),
       project: batch.project,
       scope_key: batch.scope_key,
       meta,
@@ -306,8 +350,21 @@ export function createBatchService(db: DatabaseSync): BatchService {
   }
 
   return {
+    listWaiting() {
+      const rows = db.prepare("SELECT * FROM batches WHERE status = 'ready' AND wait_for IS NOT NULL").all() as unknown as BatchRow[];
+      return rows.map(mapBatch);
+    },
+
+    resumeIssue(batchId, issue) {
+      const wait = parseWait({ issue });
+      const row = db.prepare(`UPDATE batches SET wait_for = NULL WHERE id = ? AND status = 'ready' AND wait_for = ? RETURNING *`)
+        .get(batchId, JSON.stringify(wait)) as unknown as BatchRow | undefined;
+      if (!row) throw new BatchError('Batch is not waiting on this issue', 409);
+      return mapBatch(row);
+    },
+
     listReady(filter: BatchFilter = {}): BatchRecord[] {
-      const { where, params } = buildWhereFromFilter(filter, { clause: `status = 'ready'` });
+      const { where, params } = buildWhereFromFilter(filter, PICKABLE);
       const rows = db
         .prepare(`SELECT * FROM batches ${where} ORDER BY created_at ASC`)
         .all(...params) as unknown as BatchRow[];
@@ -334,7 +391,7 @@ export function createBatchService(db: DatabaseSync): BatchService {
         filter.status && filter.status !== 'all'
           ? { clause: 'status = ?', params: [filter.status] }
           : undefined;
-      const { where, params } = buildWhereFromFilter(filter, status);
+      const { where, params } = buildWhereFromFilter(filter, filter.status === 'ready' ? PICKABLE : status);
       const rows = db
         .prepare(`SELECT * FROM batches ${where} ORDER BY created_at DESC`)
         .all(...params) as unknown as BatchRow[];
@@ -346,7 +403,7 @@ export function createBatchService(db: DatabaseSync): BatchService {
       const now = new Date().toISOString();
 
       return withTransaction(db, () => {
-        const { where, params } = buildWhereFromFilter(opts, { clause: `status = 'ready'` });
+        const { where, params } = buildWhereFromFilter(opts, PICKABLE);
         const limit = opts.all ? '' : 'LIMIT 1';
         const rows = db
           .prepare(`SELECT * FROM batches ${where} ORDER BY created_at ASC ${limit}`)
@@ -385,9 +442,9 @@ export function createBatchService(db: DatabaseSync): BatchService {
           ? { clause: 'status = ?', params: [opts.status] }
           : opts.status === 'all'
             ? undefined
-            : { clause: `status = 'ready'` };
+            : PICKABLE;
 
-      const { where, params } = buildWhereFromFilter(opts, status);
+      const { where, params } = buildWhereFromFilter(opts, opts.status === 'ready' ? PICKABLE : status);
       const rows = db
         .prepare(`SELECT * FROM batches ${where} ORDER BY created_at ASC`)
         .all(...params) as unknown as BatchRow[];
@@ -408,6 +465,14 @@ export function createBatchService(db: DatabaseSync): BatchService {
         if (row.status === 'cancelled') {
           throw new BatchError('Cannot ack a cancelled batch', 409);
         }
+        if (row.wait_for) {
+          // A legacy clarification worker may already own the answer and finish the original first.
+          const legacy = db.prepare(`SELECT r.batch_id FROM batches b JOIN reviews r ON r.card_id = b.question_card_id
+            JOIN batches a ON a.id = r.batch_id WHERE b.id = ? AND a.status = 'claimed'`).get(batchId);
+          if (!legacy || !finishClarificationHandoff(String(legacy.batch_id))) throw new BatchError('Cannot ack a waiting batch', 409);
+        } else {
+          finishClarificationHandoff(batchId);
+        }
         db.prepare(`UPDATE batches SET status = 'acked' WHERE id = ?`).run(batchId);
         db.prepare(
           `UPDATE reviews SET publish_state = 'acked' WHERE batch_id = ? AND publish_state IN ('ready','claimed')`,
@@ -418,21 +483,49 @@ export function createBatchService(db: DatabaseSync): BatchService {
       }, true);
     },
 
-    releaseBatch(batchId: string): BatchRecord {
+    releaseBatch(batchId: string, input?: unknown): BatchRecord {
+      const wait = input === undefined ? undefined : parseWait(input);
+      const waitJson = wait ? JSON.stringify(wait) : null;
       return withTransaction(db, () => {
         const row = db
           .prepare(`SELECT * FROM batches WHERE id = ?`)
           .get(batchId) as unknown as BatchRow | undefined;
         if (!row) throw new BatchError(`Batch not found: ${batchId}`, 404);
+        if (wait && row.status === 'ready' && row.wait_for === waitJson) return mapBatch(row);
         if (row.status !== 'claimed') {
           throw new BatchError(`Only claimed batches can be released (current: ${row.status})`, 409);
         }
-        db.prepare(
-          `UPDATE batches SET status = 'ready', claimed_by = NULL, claimed_at = NULL WHERE id = ?`,
-        ).run(batchId);
+        if (!wait && finishClarificationHandoff(batchId)) {
+          return mapBatch(db.prepare('SELECT * FROM batches WHERE id = ?').get(batchId) as unknown as BatchRow);
+        }
+        let cardId: string | null = null;
+        let answeredBatch: string | null = null;
+        if (wait && 'question' in wait) {
+          const legacy = db.prepare(`SELECT c.id, r.batch_id, a.status AS answer_status
+            FROM cards c LEFT JOIN reviews r ON r.card_id = c.id AND r.publish_state != 'cancelled'
+            LEFT JOIN batches a ON a.id = r.batch_id
+            WHERE c.project = ? AND c.item_key = ? AND c.plain_summary = ? AND c.status != 'superseded'
+            AND json_extract(c.meta_json, '$.source_batch_id') = ? AND json_extract(c.meta_json, '$.kind') = 'reviewdeck_clarification'
+            ORDER BY c.created_at DESC LIMIT 1`).get(row.project, `clarify:${batchId}`, wait.question, batchId);
+          if (legacy && !row.clarification_answer) {
+            cardId = String(legacy.id);
+            if (legacy.batch_id && legacy.answer_status !== 'claimed') answeredBatch = String(legacy.batch_id);
+          } else {
+            cardId = ulid();
+            const key = `clarify:${batchId}:${cardId}`;
+            const meta = { ...buildPayload(row).meta, assignee: 'human-decision', kind: 'reviewdeck_wait_question', card_type: 'decision', source_batch_id: batchId };
+            db.prepare(`INSERT INTO cards (id, project, scope_key, item_key, version_num, revision, title, plain_summary, meta_json, status, created_at)
+              VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'pending', ?)`)
+              .run(cardId, row.project, key, key, cardId, `${row.project} ${row.scope_key} の確認`, wait.question, JSON.stringify(meta), new Date().toISOString());
+          }
+        }
+        db.prepare(`UPDATE batches SET status = 'ready', claimed_by = NULL, claimed_at = NULL,
+          wait_for = ?, question_card_id = ?, retry_count = retry_count + ? WHERE id = ?`)
+          .run(waitJson, cardId, wait ? 0 : 1, batchId);
         db.prepare(
           `UPDATE reviews SET publish_state = 'ready' WHERE batch_id = ? AND publish_state = 'claimed'`,
         ).run(batchId);
+        if (answeredBatch && !finishClarificationHandoff(answeredBatch)) throw new BatchError('Cannot adopt a mixed clarification batch', 409);
         return mapBatch(
           db.prepare(`SELECT * FROM batches WHERE id = ?`).get(batchId) as unknown as BatchRow,
         );
@@ -443,7 +536,7 @@ export function createBatchService(db: DatabaseSync): BatchService {
       const staleMinutes = opts.staleMinutes ?? 60;
       const cutoff = new Date(Date.now() - staleMinutes * 60_000).toISOString();
       const ready = (
-        db.prepare(`SELECT COUNT(*) AS cnt FROM batches WHERE status = 'ready'`).get() as {
+        db.prepare(`SELECT COUNT(*) AS cnt FROM batches WHERE status = 'ready' AND wait_for IS NULL`).get() as {
           cnt: number;
         }
       ).cnt;

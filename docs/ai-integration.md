@@ -174,9 +174,15 @@ reviewdeck export --project "<project>" [--assignee "<id>"] --claim
 
 ```bash
 reviewdeck ack --batch "<batch_id>"
-# 処理継続不能時のみ
+# 同じ作業を再試行できる場合
 reviewdeck release --batch "<batch_id>"
+# 判断が必要な場合。質問文に LIKE と BAD の意味を書く
+reviewdeck release --batch "<batch_id>" --wait-question "端末の日報を直接表示しますか？ LIKE で直接表示、BAD で希望の表示をコメントしてください。"
+# 別の Issue の完了を待つ場合
+reviewdeck release --batch "<batch_id>" --wait-issue "owner/repo#123"
 ```
+
+待機中のバッチは自動取得の対象外です。質問への回答を送信すると、元バッチの `clarification_answer` に回答が入り、再取得できます。Issue 待ちは Orchard Native が GitHub でクローズを確認すると解除します。待ち先付きの `release` は再試行回数に含みません。
 
 ### 4.4 マージ前の承認ゲート検証（`verify`）
 
