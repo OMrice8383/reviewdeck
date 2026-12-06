@@ -59,6 +59,8 @@ reviewdeck ack --batch <batch_id>
 ```
 Never ack before all requested fixes and v2 pushes are done. If a run fails and cannot complete, run `reviewdeck release --batch <batch_id>`.
 
+For a separately claimed legacy clarification answer, a cancelled source is neither approval nor an ack target. Verify every replacement, its published approval and the requested follow-up before acknowledging only the answer. If evidence is missing, stop; see [the completion checklist](../../docs/ai-integration.md#旧方式の確認カードに独立した回答バッチがある場合).
+
 ### 5. Verify acceptance gate before merge
 ```bash
 reviewdeck verify --project my-app --pr 42 --revision "$(git rev-parse --short HEAD)"

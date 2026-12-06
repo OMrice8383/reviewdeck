@@ -9,6 +9,46 @@ import { createReviewService } from '../../src/server/reviewService.js';
 import { createBatchService } from '../../src/server/batchService.js';
 
 describe('batchService', () => {
+  it('keeps a superseded source cancelled while its separately claimed clarification is handled', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-cancelled-source-'));
+    const db = openDatabase(dir);
+    try {
+      const media = createMediaStore(dir, db);
+      const cards = createCardService(db, media);
+      const reviews = createReviewService(db, media);
+      const batches = createBatchService(db);
+      const input = { project: 'p', scope_key: 'pr:1', item_key: 'screen', title: '確認', revision: 'v1',
+        plain_summary: '配置を確認してください', meta: { assignee: 'human-decision' } };
+      const [original] = cards.createCards([input]).cards;
+      reviews.stageReview(original.id, { decision: 'rejected', comment: '配置を変更' });
+      const { batches: [source] } = reviews.publishScope();
+      const key = `clarify:${source.id}`;
+      const [question] = cards.createCards([{ ...input, item_key: key, scope_key: key,
+        meta: { ...input.meta, kind: 'reviewdeck_clarification', source_batch_id: source.id } }]).cards;
+      reviews.stageReview(question.id, { decision: 'approved', comment: '右へ' });
+      const { batches: [answer] } = reviews.publishScope();
+      expect(batches.claimBatches({ batch_id: answer.id })).toMatchObject({ status: 'claimed' });
+      const [revision] = cards.createCards([{ ...input, revision: 'v2',
+        meta: { ...input.meta, reply_to_card_id: question.id } }]).cards;
+      const inspect = (id: string) => batches.exportBatches({ batch_id: id })[0];
+      const verify = () => batches.verifyScope({ project: 'p', scope_key: 'pr:1', revision: 'v2', strict_revision: true });
+      expect(inspect(source.id)).toMatchObject({ status: 'cancelled', cancelled_card_ids: [original.id] });
+      expect(() => batches.ackBatch(source.id)).toThrow('Cannot ack a cancelled batch');
+      expect(verify().passed).toBe(false);
+      reviews.stageReview(revision.id, { decision: 'approved' });
+      expect(verify().passed).toBe(false);
+      expect(inspect(answer.id).status).toBe('claimed');
+      const { batches: [approval] } = reviews.publishScope();
+      expect(verify()).toMatchObject({ passed: true, approved_at_target_revision: 1 });
+      expect(batches.ackBatch(answer.id).status).toBe('acked');
+      expect(inspect(source.id).status).toBe('cancelled');
+      expect(inspect(approval.id).status).toBe('ready');
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('adopts an in-flight legacy answer without issuing a second question or dispatching two workers', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-legacy-wait-'));
     const db = openDatabase(dir);

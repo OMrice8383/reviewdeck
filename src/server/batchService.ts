@@ -242,6 +242,11 @@ export function createBatchService(db: DatabaseSync): BatchService {
     return {
       schema_version: SCHEMA_VERSION,
       batch_id: batch.id,
+      status: batch.status,
+      ...(batch.status === 'cancelled' ? {
+        cancelled_card_ids: db.prepare("SELECT DISTINCT card_id FROM reviews WHERE batch_id = ? AND publish_state = 'cancelled' ORDER BY card_id")
+          .all(batch.id).map((r) => String(r.card_id)),
+      } : {}),
       retry_count: batch.retry_count,
       ...(batch.wait_for ? { wait_for: JSON.parse(batch.wait_for) } : {}),
       ...(batch.clarification_answer ? { clarification_answer: JSON.parse(batch.clarification_answer) } : {}),
@@ -334,6 +339,7 @@ export function createBatchService(db: DatabaseSync): BatchService {
       results.push({
         schema_version: SCHEMA_VERSION,
         batch_id: 'staged',
+        status: 'staged',
         project: first.project,
         scope_key: first.scope_key,
         meta,
@@ -419,7 +425,7 @@ export function createBatchService(db: DatabaseSync): BatchService {
           db.prepare(
             `UPDATE reviews SET publish_state = 'claimed' WHERE batch_id = ? AND publish_state = 'ready'`,
           ).run(row.id);
-          payloads.push(buildPayload(row, Boolean(opts.only_rejected)));
+          payloads.push(buildPayload({ ...row, status: 'claimed' }, Boolean(opts.only_rejected)));
         }
 
         return opts.all ? { batches: payloads } : payloads[0];
