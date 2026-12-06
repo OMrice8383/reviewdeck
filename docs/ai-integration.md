@@ -184,6 +184,15 @@ reviewdeck release --batch "<batch_id>" --wait-issue "owner/repo#123"
 
 待機中のバッチは自動取得の対象外です。質問への回答を送信すると、元バッチの `clarification_answer` に回答が入り、再取得できます。Issue 待ちは Orchard Native が GitHub でクローズを確認すると解除します。待ち先付きの `release` は再試行回数に含みません。
 
+#### 旧方式の確認カードに独立した回答バッチがある場合
+
+1. 作業中の回答と元バッチを各々 `reviewdeck export --batch "<id>"` で読み取る（`--claim` なし）。各結果の `batches` に指定 ID が1件だけあることを確認する。終了コード0や空の項目配列は承認の証拠ではない。
+2. 回答が自分の取得した単一の確認カードのものであり、`meta.kind = reviewdeck_clarification`、`meta.source_batch_id`、project、質問内容と回答が一致することを確認する。回答の LIKE / BAD は質問への返事であり、修正版への承認ではない。
+3. 元が `cancelled` なら **そのまま残し、ack しない**。元の `cancelled_card_ids` 全件を `GET /api/v1/cards/:id` と当時の作業記録で照合し、各元項目について同じ project / scope / item_key の最新カードまで `supersedes_card_id` をたどれること、対象の修正版の `meta.reply_to_card_id` が質問カードを指すことを確認する。元が部分差し替えでまだ ready / claimed の場合はこの例外を使わず、残項目を個別に処理する。
+4. 回答・元の指摘・追加コメントへの対応とテストを確認する。修正版の revision と対象 HEAD が一致し、元の対象範囲で `reviewdeck verify --project "<project>" --scope "<元scope>" --revision "<HEAD>" --strict-revision` が成功し、対象項目が実在して公開承認済みであることを確認する。**ここまで確認できた場合のみ**、自分が claim した **回答 ID だけ** に `reviewdeck ack --batch "<回答ID>"` を実行する。修正版の承認バッチは別作業として残す。
+
+古いサーバーで status / 元カード ID が出ない、関連が不明、別 worker が取得中、未承認・未対応が残る場合は ack せず記録・引き継ぐ。409 や通信エラーを成功に読み替えない。この手順は通常の `--wait-question`（元の `clarification_answer` に回答が入る方式）には適用しない。
+
 ### 4.4 マージ前の承認ゲート検証（`verify`）
 
 ```bash
