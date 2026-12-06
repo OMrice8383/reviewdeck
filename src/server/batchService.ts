@@ -170,7 +170,7 @@ function buildWhereFromFilter(
   };
 }
 
-export function createBatchService(db: DatabaseSync): BatchService {
+export function createBatchService(db: DatabaseSync, beforeQuestion?: (project: string, meta: CardMeta, question: string) => void): BatchService {
   function finishClarificationHandoff(answerBatch: string) {
     const source = db.prepare(`UPDATE batches AS b SET
       clarification_answer = (SELECT json_object('question', json_extract(b.wait_for, '$.question'), 'decision', r.decision, 'comment', r.comment)
@@ -507,6 +507,7 @@ export function createBatchService(db: DatabaseSync): BatchService {
         let cardId: string | null = null;
         let answeredBatch: string | null = null;
         if (wait && 'question' in wait) {
+          beforeQuestion?.(row.project, buildPayload(row).meta, wait.question);
           const legacy = db.prepare(`SELECT c.id, r.batch_id, a.status AS answer_status
             FROM cards c LEFT JOIN reviews r ON r.card_id = c.id AND r.publish_state != 'cancelled'
             LEFT JOIN batches a ON a.id = r.batch_id

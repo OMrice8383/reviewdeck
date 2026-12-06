@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { Hono } from 'hono';
+import { cardText, decisionInput, directorPolicy, DirectorUnavailable } from './directorPolicy.js';
 import { openDatabase } from './db.js';
 import { createMediaStore, MediaValidationError } from './mediaStore.js';
 import { CardValidationError, createCardService } from './cardService.js';
@@ -71,6 +72,7 @@ function parseOptionalInt(raw: string | undefined): number | undefined {
 }
 
 export function createApp(opts: CreateAppOptions) {
+  const policy = directorPolicy();
   const db = openDatabase(opts.dataDir);
   const mediaStore = createMediaStore(opts.dataDir, db, {
     maxImageBytes: opts.maxImageBytes,
@@ -78,7 +80,16 @@ export function createApp(opts: CreateAppOptions) {
   });
   const cardService = createCardService(db, mediaStore);
   const reviewService = createReviewService(db, mediaStore);
-  const batchService = createBatchService(db);
+  // Throw before any writes, then call Orchard outside the SQLite transaction.
+  class QuestionHandoff extends Error {
+    constructor(readonly repo: string, readonly issue: unknown, readonly question: string) { super('Question handoff'); }
+  }
+  const batchService = createBatchService(db, (project, meta, question) => {
+    const repo = policy.repository(project);
+    if (!repo) return;
+    if (meta.repo && meta.repo.toLowerCase() !== repo.toLowerCase()) throw new CardValidationError('Repository mismatch');
+    throw new QuestionHandoff(repo, meta.issue_number, question);
+  });
 
   // Startup disposable-storage housekeeping
   mediaStore.sweepOrphans();
@@ -88,15 +99,16 @@ export function createApp(opts: CreateAppOptions) {
   const token = opts.token?.trim() || undefined;
 
   app.onError((err, c) => {
+    if (err instanceof DirectorUnavailable) return c.json({ error: 'Director request not confirmed' }, 503);
     if (
       err instanceof MediaValidationError ||
       err instanceof CardValidationError ||
       err instanceof ReviewError ||
       err instanceof BatchError
     ) {
-      return c.json({ error: err.message }, err.statusCode);
+      return c.json({ error: err.statusCode === 404 ? 'Not found' : err.message }, err.statusCode);
     }
-    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500);
+    return c.json({ error: 'Internal server error' }, 500);
   });
 
   // Optional Bearer auth for /api/v1/* (excluding /api/v1/health)
@@ -133,6 +145,19 @@ export function createApp(opts: CreateAppOptions) {
     return c.json(saved, 201);
   });
 
+  app.post('/api/v1/director/personal-card', async (c) => {
+    const notFound = () => c.json({ error: 'Not found' }, 404);
+    if (!token) return notFound(); // Unlike legacy routes, authenticated requests only.
+    const body = await c.req.json().catch(() => null);
+    if (!body || Object.keys(body).length !== 1) return notFound();
+    const card = await policy.proof(body.request_id);
+    if (!card) return notFound();
+    const [previous] = cardService.listCards({ project: card.project, scope_key: card.scope_key });
+    if (previous && (previous.item_key !== card.item_key || previous.revision !== card.revision || JSON.stringify(previous.meta) !== JSON.stringify(card.meta))) return notFound();
+    const cardId = previous?.id ?? cardService.createCards([card]).cards[0].id;
+    return c.json({ ok: true, request_id: body.request_id, card_id: cardId }, previous ? 200 : 201);
+  });
+
   app.post('/api/v1/cards', async (c) => {
     const body = (await c.req.json()) as
       | CreateCardInput
@@ -147,6 +172,15 @@ export function createApp(opts: CreateAppOptions) {
         ? body.cards
         : [body as CreateCardInput];
 
+    for (const card of list) {
+      const repo = policy.repository(card.project);
+      if (repo && card.scope_key?.trim().startsWith('director:')) return c.json({ error: 'Reserved scope' }, 400);
+      if (!repo || !decisionInput(card)) continue;
+      if (list.length !== 1) return c.json({ error: 'Submit director requests individually' }, 409);
+      if (card.meta?.repo && card.meta.repo.toLowerCase() !== repo.toLowerCase()) return c.json({ error: 'Repository mismatch' }, 400);
+      const receipt = await policy.request(repo, card.meta?.issue_number, cardText(card));
+      return c.json({ cards: [], director_request: receipt }, 202);
+    }
     const result = cardService.createCards(list, { force });
     return c.json(result, 201);
   });
@@ -256,8 +290,13 @@ export function createApp(opts: CreateAppOptions) {
         return c.json({ error: 'Invalid release options' }, 400);
       }
     }
-    const batch = batchService.releaseBatch(c.req.param('batchId'), body.wait_for);
-    return c.json({ batch });
+    try {
+      return c.json({ batch: batchService.releaseBatch(c.req.param('batchId'), body.wait_for) });
+    } catch (err) {
+      if (!(err instanceof QuestionHandoff)) throw err;
+      const receipt = await policy.request(err.repo, err.issue, err.question);
+      return c.json({ error: 'Director request recorded; batch remains claimed', request_id: receipt.request_id }, 409);
+    }
   });
 
   app.get('/api/v1/status', (c) => {

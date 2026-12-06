@@ -1,5 +1,7 @@
 # ReviewDeck
 
+運用: [DEEP OS 限定の開発部長引渡し・旧ワーカーの確認手順](docs/ops/director-handoff.md)
+
 > 📖 **日本語の説明はこのページの後半にあります** → [日本語版へジャンプ](#日本語版)
 
 A project-agnostic, mobile-first **Tinder-style visual review and approval tool** for AI-driven development.
