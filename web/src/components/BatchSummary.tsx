@@ -11,10 +11,8 @@ export function BatchSummary({
   onPublish,
   onCopyJson,
 }: BatchSummaryProps) {
-  if (stagedCount <= 0) return null;
-
   return (
-    <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/25 bg-emerald-950/50 px-3 py-2 backdrop-blur-md">
+    <div style={{ visibility: stagedCount > 0 ? 'visible' : 'hidden' }} className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/25 bg-emerald-950/50 px-3 py-2 backdrop-blur-md">
       <div className="text-xs font-medium text-emerald-100">
         未送信 <span className="font-bold text-emerald-300">{stagedCount}件</span>
       </div>

@@ -198,11 +198,11 @@ export function TinderCard({
             )}
 
             <div className="flex items-center justify-between pt-0.5 text-[11px] text-zinc-400">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-medium text-zinc-200">
                   {card.project}
                 </span>
-                <span>{card.scope_key}</span>
+                <span className="max-w-full truncate" title={card.scope_key}>{card.scope_key}</span>
                 <span>· v{card.version_num}</span>
                 <span className="font-mono text-zinc-400">{card.revision.slice(0, 7)}</span>
               </div>
@@ -211,7 +211,7 @@ export function TinderCard({
                 aria-label="詳細を表示"
                 data-no-swipe="true"
                 onClick={() => setShowInfo(true)}
-                className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 text-xs font-bold text-white active:scale-90"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-bold text-white active:scale-90"
               >
                 i
               </button>
@@ -270,7 +270,7 @@ export function TinderCard({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md mx-auto rounded-t-3xl border-t border-white/10 bg-zinc-900 p-5 pb-8 space-y-4"
+            className="max-h-full w-full max-w-md mx-auto overflow-y-auto [overflow-wrap:anywhere] rounded-t-3xl border-t border-white/10 bg-zinc-900 p-5 pb-8 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-white">{card.title}</h3>

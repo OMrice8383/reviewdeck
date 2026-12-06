@@ -54,8 +54,8 @@ export const api = {
       reason_codes: ReasonCodeDef[];
     }>('/api/v1/health'),
 
-  listActiveCards: (filter?: { project?: string; scope_key?: string }) => {
-    const qs = new URLSearchParams({ status: 'active' });
+  listCards: (filter: { project?: string; scope_key?: string }, status: 'active' | 'undoable') => {
+    const qs = new URLSearchParams({ status });
     if (filter?.project) qs.set('project', filter.project);
     if (filter?.scope_key) qs.set('scope_key', filter.scope_key);
     return apiFetch<{ cards: CardDetail[] }>(`/api/v1/cards?${qs.toString()}`);

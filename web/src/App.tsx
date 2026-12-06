@@ -43,13 +43,15 @@ export function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [h, c, s] = await Promise.all([
+      const [h, c, s, undoable] = await Promise.all([
         api.health(),
-        api.listActiveCards(filter),
+        api.listCards(filter, 'active'),
         api.listScopes(),
+        api.listCards(filter, 'undoable'),
       ]);
       setReasonCodes(h.reason_codes);
       setCards(c.cards);
+      setUndoStack(undoable.cards.slice(0, 10));
       setScopes(s.scopes);
       setNeedToken(false);
     } catch (err) {
@@ -105,7 +107,6 @@ export function App() {
     const draftComment = comment.trim();
     const refFlag = useAsReference;
     setCards((prev) => prev.filter((c) => c.id !== card.id));
-    setUndoStack((prev) => [card, ...prev].slice(0, 10));
     resetComment();
     try {
       await api.stageReview(card.id, {
@@ -113,6 +114,7 @@ export function App() {
         comment: draftComment || undefined,
         use_as_reference: refFlag,
       });
+      setUndoStack((prev) => [card, ...prev].slice(0, 10));
       showToast(refFlag ? '♥ LIKE（お手本指定）しました' : '♥ LIKE しました');
       const s = await api.listScopes();
       setScopes(s.scopes);
@@ -135,10 +137,10 @@ export function App() {
     const card = rejectTarget;
     setRejectTarget(null);
     setCards((prev) => prev.filter((c) => c.id !== card.id));
-    setUndoStack((prev) => [card, ...prev].slice(0, 10));
     resetComment();
     try {
       await api.stageReview(card.id, { decision: 'rejected', ...payload });
+      setUndoStack((prev) => [card, ...prev].slice(0, 10));
       showToast('✕ 差し戻しを記録しました');
       const s = await api.listScopes();
       setScopes(s.scopes);
@@ -164,17 +166,20 @@ export function App() {
 
   const handleUndo = async () => {
     const last = undoStack[0];
-    if (!last) return;
-    setUndoStack((prev) => prev.slice(1));
+    if (!last || busy) return;
+    setBusy(true);
     try {
       await api.undoReview(last.id);
-      setCards((prev) => [last, ...prev]);
+      setUndoStack((prev) => prev.filter((card) => card.id !== last.id));
+      setCards((prev) => [{ ...last, status: 'pending' }, ...prev.filter((card) => card.id !== last.id)]);
       showToast('↶ 1つ前に戻しました');
       const s = await api.listScopes();
       setScopes(s.scopes);
     } catch {
-      showToast('確定済みのため元に戻せません');
-      void refresh();
+      showToast('元に戻せませんでした。未送信の状態を確認しています');
+      await refresh();
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -273,7 +278,7 @@ export function App() {
                     onReject={() => handleRejectOpen(topCard)}
                     onDefer={() => void handleDefer(topCard)}
                     onUndo={() => void handleUndo()}
-                    canUndo={undoStack.length > 0}
+                    canUndo={!busy && undoStack.length > 0}
                   />
                 </div>
               </div>
@@ -285,16 +290,14 @@ export function App() {
                 onToggleReference={() => setUseAsReference((v) => !v)}
               />
 
-              {stagedCount > 0 && (
-                <div className="pt-2">
-                  <BatchSummary
-                    stagedCount={stagedCount}
-                    busy={busy}
-                    onPublish={() => void handlePublish()}
-                    onCopyJson={() => void handleCopyJson()}
-                  />
-                </div>
-              )}
+              <div className="pt-2">
+                <BatchSummary
+                  stagedCount={stagedCount}
+                  busy={busy}
+                  onPublish={() => void handlePublish()}
+                  onCopyJson={() => void handleCopyJson()}
+                />
+              </div>
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-5 px-4 text-center">
@@ -307,6 +310,11 @@ export function App() {
                     : 'AIから新しいカードが届いたらここに表示されます。'}
                 </p>
               </div>
+              {undoStack.length > 0 && (
+                <button type="button" disabled={busy} onClick={() => void handleUndo()} className="rounded-full bg-white/10 px-4 py-2 text-sm">
+                  元に戻す
+                </button>
+              )}
               <div className="w-full">
                 <BatchSummary
                   stagedCount={stagedCount}

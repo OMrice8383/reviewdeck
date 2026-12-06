@@ -107,7 +107,7 @@ function mapReviewRow(row: ReviewRow): ReviewRecord {
 export interface CardFilter {
   project?: string;
   scope_key?: string;
-  status?: CardStatus | 'active';
+  status?: CardStatus | 'active' | 'undoable';
   pr?: number;
   assignee?: string;
 }
@@ -372,6 +372,8 @@ export function createCardService(db: DatabaseSync, mediaStore: MediaStore): Car
       }
       if (filter.status === 'active') {
         clauses.push(`status IN ('pending', 'deferred')`);
+      } else if (filter.status === 'undoable') {
+        clauses.push("status IN ('approved', 'rejected') AND EXISTS (SELECT 1 FROM reviews WHERE card_id = cards.id AND publish_state = 'staged')");
       } else if (filter.status) {
         clauses.push('status = ?');
         params.push(filter.status);
@@ -382,7 +384,9 @@ export function createCardService(db: DatabaseSync, mediaStore: MediaStore): Car
       const orderBy =
         filter.status === 'active'
           ? `ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at ASC`
-          : `ORDER BY created_at DESC`;
+          : filter.status === 'undoable'
+            ? `ORDER BY (SELECT MAX(reviewed_at) FROM reviews WHERE card_id = cards.id AND publish_state = 'staged') DESC, id DESC`
+            : `ORDER BY created_at DESC`;
 
       const rows = db.prepare(`SELECT * FROM cards ${where} ${orderBy}`).all(...params) as unknown as CardRow[];
       let hydrated = rows.map(hydrate);

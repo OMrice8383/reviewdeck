@@ -32,7 +32,9 @@ describe('reviewService', () => {
     reviews.deferCard(c2.id);
     expect(cards.getCard(c2.id)?.status).toBe('deferred');
 
+    expect(cards.listCards({ status: 'undoable' }).map(c => c.id)).toEqual([c1.id]);
     reviews.undoReview(c1.id);
+    expect(cards.listCards({ status: 'undoable' })).toEqual([]);
     expect(cards.getCard(c1.id)?.status).toBe('pending');
     reviews.stageReview(c1.id, { decision: 'approved', use_as_reference: true, comment: '他もこの余白に揃えて' });
 
@@ -68,6 +70,7 @@ describe('reviewService', () => {
     reviews.deferCard(c3.id);
 
     const published = reviews.publishScope({ project: 'p', scope_key: 'pr:7' });
+    expect(cards.listCards({ status: 'undoable' })).toEqual([]);
     expect(published.batches.length).toBe(2);
     expect(published.batches.map((b) => b.assignee).sort()).toEqual(['worker-api', 'worker-ui']);
     expect(media.resolveFile(unique.hash)).toBeNull();
