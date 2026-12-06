@@ -30,6 +30,7 @@ export const REASON_LABEL_MAP: Record<string, string> = Object.fromEntries(
 export interface CardMeta {
   kind?: string;
   source_batch_id?: string;
+  reply_to_card_id?: string;
   repo?: string;
   pr_number?: number;
   pr_url?: string;
@@ -152,6 +153,8 @@ export interface BatchExportApprovedItem {
 }
 
 export interface BatchExportPayload {
+  status: BatchStatus | 'staged';
+  cancelled_card_ids?: string[];
   retry_count?: number;
   wait_for?: BatchWait;
   clarification_answer?: ClarificationAnswer;
