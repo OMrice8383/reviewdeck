@@ -27,7 +27,16 @@ export const REASON_LABEL_MAP: Record<string, string> = Object.fromEntries(
   DEFAULT_REASON_CODES.map((r) => [r.code, r.label]),
 );
 
+export interface HumanGate {
+  kind: 'mfa' | 'physical' | 'billing' | 'irreversible' | 'release_approval';
+  checked: string;
+  reason: string;
+  action: string;
+}
+
 export interface CardMeta {
+  card_type?: string;
+  human_gate?: HumanGate;
   kind?: string;
   source_batch_id?: string;
   reply_to_card_id?: string;
