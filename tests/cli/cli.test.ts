@@ -1,11 +1,26 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../../src/server/index.js';
 import { runCli } from '../../src/cli/commands.js';
 
+import { resolveConnection } from '../../src/cli/config.js';
+
 describe('reviewdeck CLI', () => {
+  it('keeps the saved token on its configured origin', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-profile-'));
+    const configPath = path.join(dir, 'config.json');
+    vi.stubEnv('REVIEWDECK_TOKEN', '');
+    try {
+      fs.writeFileSync(configPath, JSON.stringify({ active: 'one', hosts: { one: { url: 'https://one.invalid', token: 'fixture-only' } } }));
+      expect(resolveConnection({ configPath, url: 'https://one.invalid/' }).token).toBe('fixture-only');
+      expect(resolveConnection({ configPath, url: 'https://two.invalid' }).token).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('switches host profiles, pushes card with image, checks exit codes, claims export, acks, and verifies', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-cli-'));
     const cfgPath = path.join(dir, 'config.json');
@@ -26,6 +41,12 @@ describe('reviewdeck CLI', () => {
 
     expect((await exec(['host', 'add', 'main-server', srv.url])).code).toBe(0);
     expect((await exec(['host', 'use', 'main-server'])).code).toBe(0);
+
+    expect((await exec(['host', 'add', 'secondary', 'https://example.invalid', '--token', 'fixture-only'])).code).toBe(0);
+    const listed = await exec(['host', 'list']);
+    expect(listed.code).toBe(0);
+    expect(JSON.parse(listed.out).hosts.secondary).toEqual({ url: 'https://example.invalid' });
+    expect(listed.out + listed.err).not.toContain('fixture-only');
 
     // Before review: check exits 1 (zero-token precheck skip)
     expect((await exec(['check', '--project', 'demo-app'])).code).toBe(1);

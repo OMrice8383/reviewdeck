@@ -34,7 +34,7 @@ tailscale serve --bg 4321
 cd C:\path\to\reviewdeck
 npm install
 npm run build
-node dist/cli/index.js serve --host 0.0.0.0 --port 4321 --data-dir .\data
+node dist/cli/index.js serve --host 127.0.0.1 --port 4321 --data-dir .\data
 ```
 
 ログオン時に自動起動したい場合は、タスクスケジューラで「ログオン時」トリガーを作成し、以下を登録してください：

@@ -1,7 +1,5 @@
 # ReviewDeck
 
-運用: [DEEP OS 限定の開発部長引渡し・旧ワーカーの確認手順](docs/ops/director-handoff.md)
-
 > 📖 **日本語の説明はこのページの後半にあります** → [日本語版へジャンプ](#日本語版)
 
 A project-agnostic, mobile-first **Tinder-style visual review and approval tool** for AI-driven development.
@@ -31,14 +29,14 @@ cd reviewdeck
 npm install
 npm run build
 
-# Start server (default port 4321, data directory ./data)
-node dist/cli/index.js serve
+# Local access only: http://127.0.0.1:4321 (data: ./data)
+node dist/cli/index.js serve --host 127.0.0.1
 
 # Optional: link CLI globally as `reviewdeck`
 npm link
 ```
 
-To open ReviewDeck as a full-screen HTTPS PWA on your phone over Tailscale (private to your tailnet):
+The server listens on loopback by default. Keep it there. When API authentication is enabled, use HTTPS for phone access: the browser uses a secure, media-only cookie to load images and videos. For phone access, restrict the tailnet service to trusted reviewers before running:
 
 ```bash
 tailscale serve --bg 4321
@@ -81,6 +79,7 @@ reviewdeck verify --project my-app --pr 42 --revision "$(git rev-parse --short H
 ## Documentation
 
 - **Visual User Manual (HTML, Japanese)**: `docs/manual.html` (self-contained; open directly in any browser)
+- [Optional director handoff (Japanese)](docs/ops/director-handoff.md): For opted-in repositories, HTTP `202` means the director received the question, not that a review card was created. Visual reviews use the usual workflow.
 - **AI Agent Integration Guide (Japanese)**: `docs/ai-integration.md`
 - **Agent Skill**: `skills/reviewdeck/SKILL.md`
 - **Linux / Windows Deployment & Migration Guides**: `docs/ops/windows-startup.md`, `docs/ops/reviewdeck.service`
@@ -118,14 +117,14 @@ cd reviewdeck
 npm install
 npm run build
 
-# サーバー起動（既定ポート 4321・データ ./data）
-node dist/cli/index.js serve
+# この端末からのみアクセス：http://127.0.0.1:4321（保存先は ./data）
+node dist/cli/index.js serve --host 127.0.0.1
 
 # 任意：CLI をグローバルリンクして `reviewdeck` コマンドで呼ぶ
 npm link
 ```
 
-スマホから HTTPS PWA として開く場合（Tailscale 利用時・Tailnet 限定）：
+既定の接続先はループバックです。サーバーを直接インターネットに公開しないでください。API 認証が有効な場合、画像・動画の表示には専用の Secure Cookie を使うため、スマホからは HTTPS で接続してください。スマホから使う場合も上記の起動方法のまま、Tailscale のアクセス先を信頼するレビュアーに限定し、次を実行してください。
 
 ```bash
 tailscale serve --bg 4321
@@ -168,6 +167,7 @@ reviewdeck verify --project my-app --pr 42 --revision "$(git rev-parse --short H
 ### ドキュメント
 
 - **人間向けビジュアル取扱説明書（HTML）**：`docs/manual.html`（ブラウザでそのまま開けます）
+- [質問を開発部長に引き渡す設定](docs/ops/director-handoff.md)：対象リポジトリを指定した場合だけ有効です。HTTP `202` は質問の受付を表し、レビューカードは作成されません。通常の画面レビューの手順は変わりません。
 - **AIエージェント向け組み込みガイド**：`docs/ai-integration.md`
 - **AIエージェント用スキル**：`skills/reviewdeck/SKILL.md`
 - **Linux / Windows 常駐・移行ガイド**：`docs/ops/windows-startup.md`, `docs/ops/reviewdeck.service`

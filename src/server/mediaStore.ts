@@ -18,8 +18,8 @@ const EXT_TO_MIME: Record<string, string> = Object.fromEntries(
 );
 
 const HASH_RE = /^[a-f0-9]{64}$/;
-const DEFAULT_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-const DEFAULT_MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+export const DEFAULT_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+export const DEFAULT_MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 
 export class MediaValidationError extends Error {
   readonly statusCode: 400 | 413;

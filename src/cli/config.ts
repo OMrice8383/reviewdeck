@@ -48,6 +48,8 @@ export function resolveConnection(opts: {
     'http://127.0.0.1:4321'
   ).replace(/\/+$/, '');
 
-  const token = opts.token || process.env.REVIEWDECK_TOKEN || activeProfile?.token;
+  const profileToken = activeProfile && new URL(activeProfile.url).origin === new URL(url).origin
+    ? activeProfile.token : undefined;
+  const token = opts.token || process.env.REVIEWDECK_TOKEN || profileToken;
   return { url, token };
 }

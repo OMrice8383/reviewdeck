@@ -24,7 +24,7 @@ interface ManifestCard extends Omit<CreateCardInput, 'media'> {
 const HELP_TEXT = `reviewdeck - Mobile-first Tinder-style visual review tool for AI workflows
 
 Usage:
-  reviewdeck serve [--port 4321] [--host 0.0.0.0] [--data-dir ./data] [--token <tok>]
+  reviewdeck serve [--port 4321] [--host 127.0.0.1] [--data-dir ./data] [--token <tok>]
   reviewdeck host add <name> <url> [--token <tok>]
   reviewdeck host use <name>
   reviewdeck host list
@@ -73,17 +73,22 @@ export async function runCli(
         args: rest,
         options: {
           port: { type: 'string', default: process.env.REVIEWDECK_PORT ?? '4321' },
-          host: { type: 'string', default: process.env.REVIEWDECK_HOST ?? '0.0.0.0' },
+          host: { type: 'string', default: process.env.REVIEWDECK_HOST ?? '127.0.0.1' },
           'data-dir': { type: 'string', default: process.env.REVIEWDECK_DATA_DIR ?? './data' },
           token: { type: 'string' },
           'prune-days': { type: 'string', default: process.env.REVIEWDECK_PRUNE_DAYS ?? '7' },
         },
       });
+      const token = (values.token ?? process.env.REVIEWDECK_TOKEN)?.trim();
+      if (!['127.0.0.1', '::1'].includes(values.host!) && !token) {
+        io.stderr('A token is required when listening outside loopback.\n');
+        return 2;
+      }
       const srv = await startServer({
         port: Number(values.port),
         host: values.host!,
         dataDir: path.resolve(values['data-dir']!),
-        token: values.token ?? process.env.REVIEWDECK_TOKEN,
+        token,
         pruneDays: Number(values['prune-days']),
       });
       io.stdout(`ReviewDeck listening on ${srv.url} (data: ${path.resolve(values['data-dir']!)})\n`);
@@ -129,7 +134,8 @@ export async function runCli(
         return 0;
       }
       if (sub === 'list') {
-        io.stdout(JSON.stringify(cfg, null, 2) + '\n');
+        const hosts = Object.fromEntries(Object.entries(cfg.hosts).map(([name, { url }]) => [name, { url }]));
+        io.stdout(JSON.stringify({ active: cfg.active, hosts }, null, 2) + '\n');
         return 0;
       }
       io.stderr('Usage: reviewdeck host <add|use|list>\n');

@@ -11,8 +11,28 @@ describe('HTTP API and Range media streaming', () => {
 
     expect((await app.request('/api/v1/health')).status).toBe(200);
     expect((await app.request('/api/v1/cards')).status).toBe(401);
-    expect((await app.request('/api/v1/cards', { headers: { Authorization: 'Bearer secret-tok' } })).status).toBe(200);
+    const cards = await app.request('/api/v1/cards', { headers: { Authorization: 'Bearer secret-tok' } });
+    expect(cards.status).toBe(200);
+    const cookie = cards.headers.get('set-cookie')?.split(';')[0];
+    expect(cookie).toBeTruthy();
+    const media = `/media/${'0'.repeat(64)}`;
+    expect((await app.request(media, { headers: { Range: 'bytes=0-1' } })).status).toBe(401);
+    expect((await app.request(media, { headers: { Cookie: cookie! } })).status).toBe(404);
+    expect((await app.request('/api/v1/cards', { headers: { Cookie: cookie! } })).status).toBe(401);
     close();
+  });
+
+  it('rejects malformed filters before batch operations and limits upload bodies', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-input-'));
+    const { app, close } = createApp({ dataDir: dir, maxImageBytes: 16, maxVideoBytes: 32 });
+    try {
+      for (const route of ['batches/publish', 'batches/claim', 'prune']) {
+        expect((await app.request(`/api/v1/${route}`, { method: 'POST', body: '{' })).status).toBe(400);
+      }
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array(70000)], { type: 'image/png' }), 'large.png');
+      expect((await app.request('/api/v1/media', { method: 'POST', body: form })).status).toBe(413);
+    } finally { close(); }
   });
 
   it('serves video with HTTP 206 Partial Content for iOS Safari Range probes and 416 on invalid range (Review Focus #2)', async () => {
@@ -28,6 +48,7 @@ describe('HTTP API and Range media streaming', () => {
 
     const probe = await app.request(`/media/${hash}`, { headers: { Range: 'bytes=0-1' } });
     expect(probe.status).toBe(206);
+    expect(probe.headers.get('cache-control')).toBe('private, no-store');
     expect(probe.headers.get('accept-ranges')).toBe('bytes');
     expect(probe.headers.get('content-range')).toBe('bytes 0-1/64');
     expect(Buffer.from(await probe.arrayBuffer()).toString()).toBe('01');

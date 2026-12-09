@@ -49,7 +49,6 @@ export const api = {
   health: () =>
     apiFetch<{
       ok: boolean;
-      host: string;
       auth_required: boolean;
       reason_codes: ReasonCodeDef[];
     }>('/api/v1/health'),

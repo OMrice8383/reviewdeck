@@ -1,11 +1,13 @@
 import fs from 'node:fs';
-import os from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { getSignedCookie, setSignedCookie } from 'hono/cookie';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cardText, decisionInput, directorPolicy, DirectorUnavailable } from './directorPolicy.js';
 import { openDatabase } from './db.js';
-import { createMediaStore, MediaValidationError } from './mediaStore.js';
+import { createMediaStore, DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_VIDEO_BYTES, MediaValidationError } from './mediaStore.js';
 import { CardValidationError, createCardService } from './cardService.js';
 import { createReviewService, ReviewError } from './reviewService.js';
 import { BatchError, createBatchService } from './batchService.js';
@@ -97,6 +99,8 @@ export function createApp(opts: CreateAppOptions) {
 
   const app = new Hono();
   const token = opts.token?.trim() || undefined;
+  const mediaKey = randomBytes(32).toString('hex');
+  const mediaCookie = 'reviewdeck_media';
 
   app.onError((err, c) => {
     if (err instanceof DirectorUnavailable) return c.json({ error: 'Director request not confirmed' }, 503);
@@ -127,12 +131,15 @@ export function createApp(opts: CreateAppOptions) {
     c.json({
       ok: true,
       version: '0.1.0',
-      host: os.hostname(),
       auth_required: Boolean(token),
       reason_codes: DEFAULT_REASON_CODES,
     }),
   );
 
+  app.use('/api/v1/media', bodyLimit({
+    maxSize: Math.max(opts.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES, opts.maxVideoBytes ?? DEFAULT_MAX_VIDEO_BYTES) + 65536,
+    onError: (c) => c.json({ error: 'Upload too large' }, 413),
+  }));
   app.post('/api/v1/media', async (c) => {
     const form = await c.req.formData();
     const file = form.get('file');
@@ -185,7 +192,15 @@ export function createApp(opts: CreateAppOptions) {
     return c.json(result, 201);
   });
 
-  app.get('/api/v1/cards', (c) => {
+  app.get('/api/v1/cards', async (c) => {
+    if (token) {
+      // Native image/video requests cannot attach the API Authorization header.
+      const maxAge = 8 * 3600;
+      await setSignedCookie(c, mediaCookie, String(Date.now() + maxAge * 1000), mediaKey, {
+        path: '/media/', httpOnly: true, secure: true, sameSite: 'Strict', maxAge,
+      });
+      c.header('Cache-Control', 'private, no-store');
+    }
     const cards = cardService.listCards({
       project: c.req.query('project') || undefined,
       scope_key: c.req.query('scope_key') || undefined,
@@ -219,6 +234,17 @@ export function createApp(opts: CreateAppOptions) {
     const res = reviewService.undoReview(c.req.param('id'));
     return c.json(res);
   });
+
+  // These mutations accept an explicit empty object, but never treat invalid input as all scopes.
+  for (const route of ['/api/v1/batches/publish', '/api/v1/batches/claim', '/api/v1/prune']) {
+    app.use(route, async (c, next) => {
+      if (c.req.method === 'POST') {
+        const input = await c.req.json().catch(() => null);
+        if (!input || typeof input !== 'object' || Array.isArray(input)) return c.json({ error: 'Expected a JSON object' }, 400);
+      }
+      await next();
+    });
+  }
 
   app.post('/api/v1/batches/publish', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
@@ -326,7 +352,12 @@ export function createApp(opts: CreateAppOptions) {
   });
 
   // Temporary media endpoint with full HTTP Range (206 / 416) for iOS Safari video playback
-  app.get('/media/:hash', (c) => {
+  app.get('/media/:hash', async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    if (token && c.req.header('authorization') !== `Bearer ${token}`) {
+      const expiry = await getSignedCookie(c, mediaKey, mediaCookie);
+      if (!expiry || !(Number(expiry) > Date.now())) return c.json({ error: 'Unauthorized' }, 401);
+    }
     const file = mediaStore.resolveFile(c.req.param('hash'));
     if (!file) return c.json({ error: 'Media not found' }, 404);
 
@@ -334,7 +365,7 @@ export function createApp(opts: CreateAppOptions) {
     const baseHeaders: Record<string, string> = {
       'Content-Type': file.mimeType,
       'Accept-Ranges': 'bytes',
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     };
 
@@ -343,7 +374,7 @@ export function createApp(opts: CreateAppOptions) {
       if (parsed === 'invalid') {
         return new Response(null, {
           status: 416,
-          headers: { 'Content-Range': `bytes */${file.size}` },
+          headers: { ...baseHeaders, 'Content-Range': `bytes */${file.size}` },
         });
       }
       const { start, end } = parsed;
