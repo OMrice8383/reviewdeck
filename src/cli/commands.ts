@@ -24,7 +24,7 @@ interface ManifestCard extends Omit<CreateCardInput, 'media'> {
 const HELP_TEXT = `reviewdeck - Mobile-first Tinder-style visual review tool for AI workflows
 
 Usage:
-  reviewdeck serve [--port 4321] [--host 127.0.0.1] [--data-dir ./data] [--token <tok>]
+  reviewdeck serve [--port 4321] [--host 127.0.0.1] [--data-dir ./data] [--token <tok>] [--auto-publish]
   reviewdeck host add <name> <url> [--token <tok>]
   reviewdeck host use <name>
   reviewdeck host list
@@ -77,6 +77,7 @@ export async function runCli(
           'data-dir': { type: 'string', default: process.env.REVIEWDECK_DATA_DIR ?? './data' },
           token: { type: 'string' },
           'prune-days': { type: 'string', default: process.env.REVIEWDECK_PRUNE_DAYS ?? '7' },
+          'auto-publish': { type: 'boolean', default: ['1', 'true'].includes(process.env.REVIEWDECK_AUTO_PUBLISH ?? '') },
         },
       });
       const token = (values.token ?? process.env.REVIEWDECK_TOKEN)?.trim();
@@ -90,6 +91,7 @@ export async function runCli(
         dataDir: path.resolve(values['data-dir']!),
         token,
         pruneDays: Number(values['prune-days']),
+        autoPublish: values['auto-publish'],
       });
       io.stdout(`ReviewDeck listening on ${srv.url} (data: ${path.resolve(values['data-dir']!)})\n`);
       const shutdown = async () => {

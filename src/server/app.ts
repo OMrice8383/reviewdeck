@@ -21,6 +21,8 @@ export interface CreateAppOptions {
   pruneDays?: number;
   maxImageBytes?: number;
   maxVideoBytes?: number;
+  /** Tell the web UI to publish a scope by itself once none of its cards are left unreviewed. */
+  autoPublish?: boolean;
 }
 
 const STATIC_MIME: Record<string, string> = {
@@ -132,6 +134,7 @@ export function createApp(opts: CreateAppOptions) {
       ok: true,
       version: '0.1.0',
       auth_required: Boolean(token),
+      auto_publish: Boolean(opts.autoPublish),
       reason_codes: DEFAULT_REASON_CODES,
     }),
   );

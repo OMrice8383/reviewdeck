@@ -11,6 +11,7 @@ export interface StartServerOptions {
   token?: string;
   webDistDir?: string;
   pruneDays?: number;
+  autoPublish?: boolean;
 }
 
 export async function startServer(opts: StartServerOptions): Promise<{
@@ -27,6 +28,7 @@ export async function startServer(opts: StartServerOptions): Promise<{
     token: opts.token,
     webDistDir: opts.webDistDir ?? defaultWebDist,
     pruneDays: opts.pruneDays,
+    autoPublish: opts.autoPublish,
   });
 
   return new Promise((resolve) => {
