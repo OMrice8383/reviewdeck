@@ -22,6 +22,16 @@ describe('HTTP API and Range media streaming', () => {
     close();
   });
 
+  it('reports whether the web UI should publish finished scopes by itself', async () => {
+    for (const autoPublish of [undefined, true]) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-auto-'));
+      const { app, close } = createApp({ dataDir: dir, autoPublish });
+      const health = (await (await app.request('/api/v1/health')).json()) as { auto_publish: boolean };
+      expect(health.auto_publish).toBe(Boolean(autoPublish));
+      close();
+    }
+  });
+
   it('rejects malformed filters before batch operations and limits upload bodies', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-input-'));
     const { app, close } = createApp({ dataDir: dir, maxImageBytes: 16, maxVideoBytes: 32 });

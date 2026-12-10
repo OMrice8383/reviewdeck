@@ -11,6 +11,7 @@ import { CommentBar } from './components/CommentBar.js';
 import { RejectSheet } from './components/RejectSheet.js';
 import { BatchSummary } from './components/BatchSummary.js';
 import { ScopesView } from './components/ScopesView.js';
+import { useAutoPublish, type ScopeRef } from './useAutoPublish.js';
 
 export function App() {
   const [tab, setTab] = useState<'deck' | 'scopes'>('deck');
@@ -26,6 +27,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [needToken, setNeedToken] = useState(false);
   const [tokenDraft, setTokenDraft] = useState(() => getSavedToken());
+  const [autoPublish, setAutoPublish] = useState(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -50,6 +52,7 @@ export function App() {
         api.listCards(filter, 'undoable'),
       ]);
       setReasonCodes(h.reason_codes);
+      setAutoPublish(Boolean(h.auto_publish));
       setCards(c.cards);
       setUndoStack(undoable.cards.slice(0, 10));
       setScopes(s.scopes);
@@ -167,6 +170,10 @@ export function App() {
   const handleUndo = async () => {
     const last = undoStack[0];
     if (!last || busy) return;
+    await undoCard(last);
+  };
+
+  const undoCard = async (last: CardDetail) => {
     setBusy(true);
     try {
       await api.undoReview(last.id);
@@ -199,6 +206,34 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const publishReady = useCallback(
+    async (targets: ScopeRef[]) => {
+      const sent: ScopeRef[] = [];
+      try {
+        for (const t of targets) {
+          const res = await api.publishScope(t);
+          if (res.batches.length > 0) sent.push(t);
+        }
+        if (sent.length > 0) showToast('AIへ返しました');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '送信に失敗しました');
+      }
+      await refresh();
+      return sent;
+    },
+    [refresh, showToast],
+  );
+
+  const autoPublisher = useAutoPublish({ enabled: autoPublish, scopes, publish: publishReady });
+
+  const handleCancelAutoPublish = async () => {
+    const cancelled = autoPublisher.cancel();
+    const last = undoStack.find((c) =>
+      cancelled.some((s) => s.project === c.project && s.scope_key === c.scope_key),
+    );
+    if (last) await undoCard(last);
   };
 
   const handleCopyJson = async (targetFilter = filter) => {
@@ -290,7 +325,7 @@ export function App() {
                 onToggleReference={() => setUseAsReference((v) => !v)}
               />
 
-              <div className="pt-2">
+              <div className="pt-2" hidden={autoPublish}>
                 <BatchSummary
                   stagedCount={stagedCount}
                   busy={busy}
@@ -305,7 +340,7 @@ export function App() {
               <div className="space-y-1">
                 <h2 className="text-lg font-bold text-white">確認待ちカードはありません</h2>
                 <p className="text-sm text-zinc-400">
-                  {stagedCount > 0
+                  {stagedCount > 0 && !autoPublish
                     ? '下のボタンで確定すると、AIへ返却してスクショを自動掃除します。'
                     : 'AIから新しいカードが届いたらここに表示されます。'}
                 </p>
@@ -315,7 +350,7 @@ export function App() {
                   元に戻す
                 </button>
               )}
-              <div className="w-full">
+              <div className="w-full" hidden={autoPublish}>
                 <BatchSummary
                   stagedCount={stagedCount}
                   busy={busy}
@@ -377,6 +412,18 @@ export function App() {
               保存して接続
             </button>
           </div>
+        </div>
+      )}
+
+      {autoPublisher.pending.length > 0 && (
+        <div className="fixed inset-x-0 bottom-24 z-40 flex justify-center">
+          <button
+            type="button"
+            onClick={() => void handleCancelAutoPublish()}
+            className="rounded-full bg-zinc-800/95 px-5 py-2.5 text-sm font-bold text-white shadow-xl ring-1 ring-white/15 active:scale-95"
+          >
+            取り消す
+          </button>
         </div>
       )}
 

@@ -50,6 +50,7 @@ export const api = {
     apiFetch<{
       ok: boolean;
       auth_required: boolean;
+      auto_publish?: boolean;
       reason_codes: ReasonCodeDef[];
     }>('/api/v1/health'),
 
