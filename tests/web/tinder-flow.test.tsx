@@ -229,3 +229,49 @@ describe('Tinder mobile UI interactions', () => {
     expect(onCopy).toHaveBeenCalledWith('deep-os', 'pr:42');
   });
 });
+
+describe('swipe directions', () => {
+  const card = {
+    id: 'c9',
+    project: 'demo',
+    scope_key: 'pr:9',
+    item_key: 'swipe',
+    version_num: 1,
+    revision: 'abc1234',
+    title: 'スワイプ',
+    checklist: [],
+    meta: {},
+    status: 'pending' as const,
+    media: [],
+    created_at: '2026-11-30T00:00:00Z',
+  };
+  const drag = (surface: Element, pointerType: string, dx: number) => {
+    for (const [type, x] of [['pointerdown', 150], ['pointermove', 150 + dx / 2], ['pointermove', 150 + dx], ['pointerup', 150 + dx]] as const) {
+      const ev = new Event(type, { bubbles: true });
+      Object.defineProperties(ev, { clientX: { value: x }, clientY: { value: 200 }, pointerId: { value: 7 }, pointerType: { value: pointerType } });
+      fireEvent(surface, ev);
+    }
+  };
+
+  it.each(['touch', 'mouse'])('%s: right = LIKE, left = BAD, short drag = nothing', async (pointerType) => {
+    const onLike = vi.fn();
+    const onReject = vi.fn();
+    const { container } = render(<TinderCard card={card} isTop onLike={onLike} onReject={onReject} onDefer={() => {}} />);
+    const surface = container.querySelector('[data-swipe-surface="true"]')!;
+    drag(surface, pointerType, 60);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(onLike).not.toHaveBeenCalled();
+    expect(onReject).not.toHaveBeenCalled();
+    drag(surface, pointerType, 140);
+    await waitFor(() => expect(onLike).toHaveBeenCalledTimes(1));
+    drag(surface, pointerType, -140);
+    await waitFor(() => expect(onReject).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps an invisible action bar on the card behind so its caption stays hidden under the buttons', () => {
+    const { container } = render(<TinderCard card={card} isTop={false} onLike={() => {}} onReject={() => {}} onDefer={() => {}} />);
+    const bar = container.querySelector('[aria-hidden="true"]');
+    expect(bar?.className).toContain('invisible');
+    expect(screen.queryByRole('button', { name: /LIKE/ })).toBeNull();
+  });
+});
