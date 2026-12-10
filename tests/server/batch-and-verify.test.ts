@@ -165,6 +165,31 @@ describe('batchService', () => {
     db.close();
   });
 
+  it('keeps a plain LIKE comment (a fix request) in every export the AI reads', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-likecomment-'));
+    const db = openDatabase(dir);
+    const media = createMediaStore(dir, db);
+    const cards = createCardService(db, media);
+    const reviews = createReviewService(db, media);
+    const batches = createBatchService(db);
+    const m = media.save(Buffer.from('img'), 'image/png');
+    const img = [{ kind: 'image' as const, media_hash: m.hash, mime_type: 'image/png' }];
+    const [c1, c2] = cards.createCards([
+      { project: 'p', item_key: 'k1', revision: 'r1', title: 'T1', meta: { pr_number: 3, assignee: 'pm' }, media: img },
+      { project: 'p', item_key: 'k2', revision: 'r1', title: 'T2', meta: { pr_number: 3, assignee: 'pm' }, media: img },
+    ]).cards;
+    reviews.stageReview(c1.id, { decision: 'approved', comment: 'ここの余白だけ直して' });
+    reviews.stageReview(c2.id, { decision: 'approved' });
+    const want = [{ item_key: 'k1', version_num: 1, revision: 'r1', comment: 'ここの余白だけ直して' }, { item_key: 'k2', version_num: 1, revision: 'r1' }];
+
+    expect(batches.exportBatches({ project: 'p', include_staged: true }).map((b) => b.approved_items)).toEqual([want]);
+    reviews.publishScope({ project: 'p', scope_key: 'pr:3' });
+    expect(batches.exportBatches({ project: 'p' }).map((b) => b.approved_items)).toEqual([want]);
+    const claimed = batches.claimBatches({ project: 'p', assignee: 'pm' });
+    expect(claimed && !('batches' in claimed) && claimed.approved_items).toEqual(want);
+    db.close();
+  });
+
   it('surfaces stale claims without auto-releasing and supports manual release', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rd-stale-'));
     const db = openDatabase(dir);
