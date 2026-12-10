@@ -220,46 +220,45 @@ export function TinderCard({
         </div>
       </div>
 
-      {/* Tinder-style circular floating action bar (rendered only on top card) */}
-      {isTop && (
-        <div className="flex items-center justify-center gap-5 pt-3">
-          {onUndo && (
-            <button
-              type="button"
-              aria-label="元に戻す"
-              disabled={!canUndo}
-              onClick={onUndo}
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-amber-400/30 bg-zinc-900 text-lg text-amber-400 shadow-lg transition active:scale-90 disabled:opacity-30"
-            >
-              ↶
-            </button>
-          )}
+      {/* Tinder-style circular floating action bar. The card behind keeps an invisible copy so both cards
+          have the same height and its caption does not show through under the buttons. */}
+      <div aria-hidden={!isTop} className={`flex items-center justify-center gap-5 pt-3 ${isTop ? '' : 'invisible'}`}>
+        {onUndo && (
           <button
             type="button"
-            aria-label="BAD / 差し戻し"
-            onClick={() => triggerAction('left', onReject)}
-            className="flex h-14 w-14 items-center justify-center rounded-full border border-rose-500/40 bg-zinc-900 text-2xl font-bold text-rose-500 shadow-[0_8px_24px_rgba(244,63,94,0.25)] transition active:scale-90"
+            aria-label="元に戻す"
+            disabled={!canUndo}
+            onClick={onUndo}
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-amber-400/30 bg-zinc-900 text-lg text-amber-400 shadow-lg transition active:scale-90 disabled:opacity-30"
           >
-            ✕
+            ↶
           </button>
-          <button
-            type="button"
-            aria-label="あとで"
-            onClick={() => triggerAction('up', onDefer)}
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-sky-400/35 bg-zinc-900 text-base text-sky-400 shadow-lg transition active:scale-90"
-          >
-            ⏸
-          </button>
-          <button
-            type="button"
-            aria-label="LIKE / 承認"
-            onClick={() => triggerAction('right', onLike)}
-            className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-400/40 bg-zinc-900 text-2xl text-emerald-400 shadow-[0_8px_24px_rgba(16,185,129,0.25)] transition active:scale-90"
-          >
-            ♥
-          </button>
-        </div>
-      )}
+        )}
+        <button
+          type="button"
+          aria-label="BAD / 差し戻し"
+          onClick={() => triggerAction('left', onReject)}
+          className="flex h-14 w-14 items-center justify-center rounded-full border border-rose-500/40 bg-zinc-900 text-2xl font-bold text-rose-500 shadow-[0_8px_24px_rgba(244,63,94,0.25)] transition active:scale-90"
+        >
+          ✕
+        </button>
+        <button
+          type="button"
+          aria-label="あとで"
+          onClick={() => triggerAction('up', onDefer)}
+          className="flex h-11 w-11 items-center justify-center rounded-full border border-sky-400/35 bg-zinc-900 text-base text-sky-400 shadow-lg transition active:scale-90"
+        >
+          ⏸
+        </button>
+        <button
+          type="button"
+          aria-label="LIKE / 承認"
+          onClick={() => triggerAction('right', onLike)}
+          className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-400/40 bg-zinc-900 text-2xl text-emerald-400 shadow-[0_8px_24px_rgba(16,185,129,0.25)] transition active:scale-90"
+        >
+          ♥
+        </button>
+      </div>
 
       {/* Expandable detail / checklist sheet */}
       {showInfo && (
