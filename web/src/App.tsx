@@ -28,6 +28,18 @@ export function App() {
   const [tokenDraft, setTokenDraft] = useState(() => getSavedToken());
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Decisions whose save has not finished yet. 確定 waits for them, and they already count as unsent,
+  // so the button is there right after a swipe or the reject sheet closes.
+  const savingRef = useRef(new Set<Promise<void>>());
+  const [savingCount, setSavingCount] = useState(0);
+  const trackSaving = (work: Promise<void>) => {
+    savingRef.current.add(work);
+    setSavingCount((n) => n + 1);
+    void work.finally(() => {
+      savingRef.current.delete(work);
+      setSavingCount((n) => n - 1);
+    });
+  };
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -92,8 +104,8 @@ export function App() {
           (!filter.project || s.project === filter.project) &&
           (!filter.scope_key || s.scope_key === filter.scope_key),
       )
-      .reduce((acc, s) => acc + s.staged_count, 0);
-  }, [scopes, filter]);
+      .reduce((acc, s) => acc + s.staged_count, savingCount);
+  }, [scopes, filter, savingCount]);
 
   const topCard = cards[0];
   const nextCard = cards[1];
@@ -103,11 +115,15 @@ export function App() {
     setUseAsReference(false);
   };
 
-  const handleLike = async (card: CardDetail) => {
+  const handleLike = (card: CardDetail) => {
     const draftComment = comment.trim();
     const refFlag = useAsReference;
     setCards((prev) => prev.filter((c) => c.id !== card.id));
     resetComment();
+    trackSaving(saveLike(card, draftComment, refFlag));
+  };
+
+  const saveLike = async (card: CardDetail, draftComment: string, refFlag: boolean) => {
     try {
       await api.stageReview(card.id, {
         decision: 'approved',
@@ -128,7 +144,7 @@ export function App() {
     setRejectTarget(card);
   };
 
-  const handleRejectSubmit = async (payload: {
+  const handleRejectSubmit = (payload: {
     reason_codes: string[];
     severity: 'must_fix' | 'minor';
     comment: string;
@@ -138,6 +154,13 @@ export function App() {
     setRejectTarget(null);
     setCards((prev) => prev.filter((c) => c.id !== card.id));
     resetComment();
+    trackSaving(saveReject(card, payload));
+  };
+
+  const saveReject = async (
+    card: CardDetail,
+    payload: { reason_codes: string[]; severity: 'must_fix' | 'minor'; comment: string },
+  ) => {
     try {
       await api.stageReview(card.id, { decision: 'rejected', ...payload });
       setUndoStack((prev) => [card, ...prev].slice(0, 10));
@@ -186,6 +209,7 @@ export function App() {
   const handlePublish = async (targetFilter = filter) => {
     setBusy(true);
     try {
+      await Promise.all([...savingRef.current]);
       const res = await api.publishScope(targetFilter);
       setUndoStack([]);
       showToast(
@@ -274,7 +298,7 @@ export function App() {
                     key={topCard.id}
                     card={topCard}
                     isTop
-                    onLike={() => void handleLike(topCard)}
+                    onLike={() => handleLike(topCard)}
                     onReject={() => handleRejectOpen(topCard)}
                     onDefer={() => void handleDefer(topCard)}
                     onUndo={() => void handleUndo()}
@@ -351,7 +375,7 @@ export function App() {
         initialComment={comment}
         reasonCodes={reasonCodes}
         onClose={() => setRejectTarget(null)}
-        onSubmit={(payload) => void handleRejectSubmit(payload)}
+        onSubmit={(payload) => handleRejectSubmit(payload)}
       />
 
       {/* Optional Token Modal */}
