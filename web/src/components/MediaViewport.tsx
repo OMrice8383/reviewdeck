@@ -10,9 +10,77 @@ interface MediaViewportProps {
   index?: number;
 }
 
+type CompareMode = 'split' | 'before' | 'after';
+
+// Nothing inside the card uses backdrop-filter: iOS Safari does not paint the contents of a
+// backdrop-filter element that sits inside the card's rounded, overflow-hidden, transformed box,
+// which made the before/after bar, its labels and the zoom button disappear on the phone.
+const stopSwipe = {
+  'data-no-swipe': 'true',
+  onPointerDown: (e: React.PointerEvent) => e.stopPropagation(),
+  onPointerMove: (e: React.PointerEvent) => e.stopPropagation(),
+  onPointerUp: (e: React.PointerEvent) => e.stopPropagation(),
+} as const;
+
+function CompareBar({
+  mode,
+  split,
+  onMode,
+  onSplit,
+  onZoom,
+}: {
+  mode: CompareMode;
+  split: number;
+  onMode: (m: CompareMode) => void;
+  onSplit: (v: number) => void;
+  onZoom?: () => void;
+}) {
+  const chip = (target: 'before' | 'after', label: string, on: string) => (
+    <button
+      type="button"
+      aria-pressed={mode === target}
+      onClick={() => onMode(mode === target ? 'split' : target)}
+      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold active:scale-95 ${
+        mode === target ? on : 'bg-white/10 text-zinc-200'
+      }`}
+    >
+      {label}
+    </button>
+  );
+  const value = mode === 'before' ? 100 : mode === 'after' ? 0 : split;
+  return (
+    <div {...stopSwipe} data-compare-bar="true" className="flex items-center gap-2 bg-zinc-950 px-3 py-2">
+      {chip('before', '修正前', 'bg-white text-zinc-950')}
+      <input
+        type="range"
+        aria-label="修正前後比較スライダー"
+        min={0}
+        max={100}
+        value={value}
+        onChange={(e) => {
+          onMode('split');
+          onSplit(Number(e.target.value));
+        }}
+        className="h-1.5 min-w-0 flex-1 accent-emerald-400"
+      />
+      {chip('after', '修正後', 'bg-emerald-500 text-zinc-950')}
+      {onZoom && (
+        <button
+          type="button"
+          aria-label="フルスクリーン拡大"
+          onClick={onZoom}
+          className="shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-base font-semibold text-white active:scale-95"
+        >
+          ⤢
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function MediaViewport({ media, title, isActive = true, index = 0 }: MediaViewportProps) {
   const [splitPct, setSplitPct] = useState(50);
-  const [toggleMode, setToggleMode] = useState<'split' | 'before' | 'after'>('split');
+  const [mode, setMode] = useState<CompareMode>('split');
   const [fullscreen, setFullscreen] = useState(false);
 
   const safeIndex = Math.min(index, Math.max(0, media.length - 1));
@@ -31,10 +99,7 @@ export function MediaViewport({ media, title, isActive = true, index = 0 }: Medi
 
   const mainUrl = `/media/${current.media_hash}`;
   const beforeUrl = current.before_media_hash ? `/media/${current.before_media_hash}` : undefined;
-
-  const cycleMode = () => {
-    setToggleMode((m) => (m === 'split' ? 'before' : m === 'before' ? 'after' : 'split'));
-  };
+  const isCompare = current.kind === 'compare' && Boolean(beforeUrl);
 
   const renderVisual = (isZoomed: boolean) => {
     if (current.kind === 'video') {
@@ -53,8 +118,8 @@ export function MediaViewport({ media, title, isActive = true, index = 0 }: Medi
       );
     }
 
-    if (current.kind === 'compare' && beforeUrl) {
-      const effectiveSplit = toggleMode === 'before' ? 100 : toggleMode === 'after' ? 0 : splitPct;
+    if (isCompare) {
+      const effectiveSplit = mode === 'before' ? 100 : mode === 'after' ? 0 : splitPct;
       return (
         <div className="relative h-full w-full select-none bg-black">
           <img
@@ -75,7 +140,7 @@ export function MediaViewport({ media, title, isActive = true, index = 0 }: Medi
             />
           </div>
 
-          {toggleMode === 'split' && (
+          {mode === 'split' && (
             <div
               className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white/90 shadow-[0_0_8px_rgba(0,0,0,0.8)]"
               style={{ left: `${effectiveSplit}%` }}
@@ -85,45 +150,6 @@ export function MediaViewport({ media, title, isActive = true, index = 0 }: Medi
               </div>
             </div>
           )}
-
-          {/* Labels */}
-          <span className="pointer-events-none absolute left-3 top-6 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-zinc-200 backdrop-blur-sm">
-            {toggleMode === 'after' ? '修正後' : '修正前'}
-          </span>
-          {toggleMode === 'split' && (
-            <span className="pointer-events-none absolute right-20 top-6 rounded-full bg-emerald-500/80 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
-              修正後
-            </span>
-          )}
-
-          {/* Top-positioned compare slider bar clear of bottom text overlay */}
-          <div
-            data-no-swipe="true"
-            onPointerDown={(e) => e.stopPropagation()}
-            onPointerMove={(e) => e.stopPropagation()}
-            onPointerUp={(e) => e.stopPropagation()}
-            className="absolute inset-x-4 top-14 z-30 flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 backdrop-blur-md"
-          >
-            <input
-              type="range"
-              aria-label="修正前後比較スライダー"
-              min={0}
-              max={100}
-              value={effectiveSplit}
-              onChange={(e) => {
-                setToggleMode('split');
-                setSplitPct(Number(e.target.value));
-              }}
-              className="h-1.5 flex-1 accent-emerald-400"
-            />
-            <button
-              type="button"
-              onClick={cycleMode}
-              className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white active:scale-95"
-            >
-              {toggleMode === 'split' ? '前/後切替' : toggleMode === 'before' ? '修正前' : '修正後'}
-            </button>
-          </div>
         </div>
       );
     }
@@ -138,36 +164,50 @@ export function MediaViewport({ media, title, isActive = true, index = 0 }: Medi
     );
   };
 
+  const compareBar = (withZoom: boolean) => (
+    <CompareBar
+      mode={mode}
+      split={splitPct}
+      onMode={setMode}
+      onSplit={setSplitPct}
+      onZoom={withZoom ? () => setFullscreen(true) : undefined}
+    />
+  );
+
   return (
     <>
-      <div className="relative h-full w-full overflow-hidden bg-black">
-        {/* Tinder-style top segment indicators */}
-        {media.length > 1 && (
-          <div className="pointer-events-none absolute inset-x-3 top-2.5 z-20 flex gap-1.5">
-            {media.map((m, i) => (
-              <div
-                key={m.id}
-                className={`h-1 flex-1 rounded-full transition-colors ${
-                  i === safeIndex ? 'bg-white shadow' : 'bg-white/30'
-                }`}
-              />
-            ))}
-          </div>
-        )}
+      <div className="flex h-full w-full flex-col bg-black">
+        {isCompare && compareBar(true)}
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          {/* Tinder-style top segment indicators */}
+          {media.length > 1 && (
+            <div className="pointer-events-none absolute inset-x-3 top-2.5 z-20 flex gap-1.5">
+              {media.map((m, i) => (
+                <div
+                  key={m.id}
+                  className={`h-1 flex-1 rounded-full transition-colors ${
+                    i === safeIndex ? 'bg-white shadow' : 'bg-white/30'
+                  }`}
+                />
+              ))}
+            </div>
+          )}
 
-        {renderVisual(false)}
+          {renderVisual(false)}
 
-
-        <button
-          type="button"
-          aria-label="フルスクリーン拡大"
-          data-no-swipe="true"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => setFullscreen(true)}
-          className="absolute right-3 top-6 z-30 rounded-full bg-black/55 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm active:scale-95"
-        >
-          {current.kind === 'video' ? '▶ 再生' : '⤢ 拡大'}
-        </button>
+          {!isCompare && (
+            <button
+              type="button"
+              aria-label="フルスクリーン拡大"
+              data-no-swipe="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setFullscreen(true)}
+              className="absolute right-3 top-6 z-30 rounded-full bg-black/75 px-2.5 py-1 text-xs font-medium text-white ring-1 ring-white/15 active:scale-95"
+            >
+              {current.kind === 'video' ? '▶ 再生' : '⤢ 拡大'}
+            </button>
+          )}
+        </div>
       </div>
 
       {fullscreen &&
@@ -187,6 +227,7 @@ export function MediaViewport({ media, title, isActive = true, index = 0 }: Medi
                 閉じる
               </button>
             </div>
+            {isCompare && compareBar(false)}
             <div className="min-h-0 flex-1 overflow-auto p-2">{renderVisual(true)}</div>
           </div>,
           document.body,
