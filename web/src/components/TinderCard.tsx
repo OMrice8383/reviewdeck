@@ -184,7 +184,7 @@ export function TinderCard({
                   target="_blank"
                   rel="noopener noreferrer"
                   data-no-swipe="true"
-                  className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-md active:scale-95"
+                  className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white active:scale-95"
                 >
                   実機 ↗
                 </a>
